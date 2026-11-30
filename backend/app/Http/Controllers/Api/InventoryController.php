@@ -26,7 +26,9 @@ class InventoryController extends Controller
     {
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'category_id' => ['required', 'integer'],
+            // The category filter is optional when listing products. Category remains
+            // required in productRules() for create/update requests.
+            'category_id' => ['nullable', 'integer'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
         $user = $request->user();
@@ -403,7 +405,7 @@ class InventoryController extends Controller
         };
 
         return [
-            'category_id' => ['nullable', 'integer'],
+            'category_id' => ['required', 'integer'],
             'name' => ['required', 'string', 'max:180'],
             'sku' => ['nullable', 'string', 'between:10,11', 'regex:/^SKU[0-9]{7,8}$/', $unique('sku')],
             'barcode' => ['nullable', 'string', 'max:80', $unique('barcode')],
