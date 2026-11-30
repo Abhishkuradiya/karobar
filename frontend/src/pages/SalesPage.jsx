@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import MessageBanner from '../components/MessageBanner';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
+import { VoiceCommandButton } from '../components/VoiceFormAssistant';
 
 const paymentLabels = {
   cash: 'Cash',
@@ -18,6 +19,7 @@ const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 export default function SalesPage() {
   const { confirm } = useFeedback();
   const location = useLocation();
+  const navigate = useNavigate();
   const [sales, setSales] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, total: 0, outstanding: 0 });
@@ -26,6 +28,11 @@ export default function SalesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(() => location.state?.notice || '');
+
+  useEffect(() => {
+    if (!location.state?.notice) return;
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location.pathname, location.search, location.state, navigate]);
 
   const fetchSales = useCallback(() => api.get('/sales', {
     params: {
@@ -110,7 +117,7 @@ export default function SalesPage() {
           <h1>Sales</h1>
           <p>Record sales and keep receipts, GST and customer balances in sync.</p>
         </div>
-        <Link className="btn btn-primary" to="/sales/new"><i className="bx bx-plus me-1" /> New sale</Link>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('sale') || command.includes('bikri')) navigate('/sales/new'); }} /><Link className="btn btn-primary" to="/sales/new"><i className="bx bx-plus me-1" /> New sale</Link></div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />

@@ -1,4 +1,8 @@
 .ai-accountant-page { max-width: 920px; margin: 0 auto; padding: 34px 34px 110px; color: #25243a; }
+.ai-loading-card { border-color:#e2defe !important; background:linear-gradient(135deg,#faf9ff,#f2f0ff) !important; }
+.ai-loading-orb { display:grid; width:42px; height:42px; place-items:center; flex:0 0 auto; border:1px solid #d8d2ff; border-radius:50%; background:#fff; color:#5a4be7; font-size:20px; box-shadow:0 0 0 6px rgba(90,75,231,.06); }
+.ai-error-card { border-color:#f0c7ce !important; background:#fff8f8 !important; }
+.ai-error-card .secondary-button { flex:0 0 auto; }
 .ai-accountant-heading { display:flex; justify-content:space-between; align-items:flex-end; gap:20px; margin-bottom:24px; }
 .ai-accountant-heading h1 { margin:5px 0; font-size:32px; letter-spacing:-1.5px; }
 .ai-accountant-heading p { margin:0; color:#72728a; }

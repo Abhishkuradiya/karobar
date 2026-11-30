@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import api from '../api/axios';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
@@ -7,6 +7,7 @@ import './accounting-pages.css';
 import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
+import VoiceFormAssistant, { VoiceCommandButton } from '../components/VoiceFormAssistant';
 
 const currentMonth = () => {
   const date = new Date();
@@ -318,6 +319,7 @@ export function JournalPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const journalFormRef = useRef(null);
   const updateFilters = (key, value) => {
     setLoading(true);
     setError('');
@@ -390,7 +392,7 @@ export function JournalPage() {
   return (
     <section className="page-stack">
       <PageHeading eyebrow="ACCOUNTING LEDGER" title="Journal" description="Review posted entries and create balanced manual adjustments.">
-        <button type="button" className="btn btn-primary" onClick={() => { setError(''); setModalOpen(true); }}><i className="bx bx-plus me-1" /> New adjustment</button>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('journal') || command.includes('adjustment') || command.includes('entry')) { setError(''); setModalOpen(true); } }} /><button type="button" className="btn btn-primary" onClick={() => { setError(''); setModalOpen(true); }}><i className="bx bx-plus me-1" /> New adjustment</button></div>
       </PageHeading>
       <PageAlerts error={error} notice={notice} onDismiss={() => setNotice('')} />
       <div className="summary-grid summary-grid-two"><SummaryCard icon="bx-notepad" label="Entries in view" value={summary.count} /><SummaryCard icon="bx-transfer-alt" label="Debits / credits" value={`${formatMoney(summary.debits)} / ${formatMoney(summary.credits)}`} tone="green" /></div>
@@ -409,6 +411,7 @@ export function ChartOfAccountsPage() {
   const [accounts, setAccounts] = useState([]);
   const [search, setSearch] = useState('');
   const [type, setType] = useState('');
+  const [page, setPage] = useState(1);
   const [modalOpen, setModalOpen] = useState(false);
   const [editingAccount, setEditingAccount] = useState(null);
   const [form, setForm] = useState({ display_code: '', name: '', account_type: 'assets', group_name: '' });
@@ -428,6 +431,10 @@ export function ChartOfAccountsPage() {
 
   const visibleAccounts = accounts.filter((account) => (!type || account.account_type === type)
     && (!search || `${account.display_code} ${account.name} ${account.group_name}`.toLowerCase().includes(search.toLowerCase())));
+  const perPage = 15;
+  const pageCount = Math.max(1, Math.ceil(visibleAccounts.length / perPage));
+  const pagedAccounts = visibleAccounts.slice((page - 1) * perPage, page * perPage);
+  const accountMeta = { current_page: page, last_page: pageCount, per_page: perPage, total: visibleAccounts.length };
   const save = async (event) => {
     event.preventDefault();
     setSaving(true);
@@ -502,8 +509,8 @@ export function ChartOfAccountsPage() {
       </PageHeading>
       <PageAlerts error={error} notice={notice} onDismiss={() => setNotice('')} />
       <section className="data-card">
-        <div className="data-card-toolbar accounting-accounts-toolbar"><div><h2>All accounts</h2><span className="muted-copy">{visibleAccounts.length} account(s) · system accounts are protected from deletion.</span></div><div className="accounting-date-filters"><label className="search-box"><i className="bx bx-search" /><input aria-label="Search accounts" placeholder="Search code or name" value={search} onChange={(event) => setSearch(event.target.value)} /></label><label className="compact-field"><span>Type</span><select value={type} onChange={(event) => setType(event.target.value)}><option value="">All account types</option>{types.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div></div>
-        {loading ? <div className="loading-state">Loading accounts…</div> : visibleAccounts.length === 0 ? <div className="empty-state"><h3>No accounts match</h3><p>Try changing your search or account type.</p></div> : <div className="table-responsive"><table className="business-table"><thead><tr><th>Code</th><th>Account name</th><th>Account type</th><th>Group</th><th className="text-end">Balance</th><th>Source</th><th>Actions</th></tr></thead><tbody>{visibleAccounts.map((account) => <tr key={account.account_code}><td><strong>{account.display_code}</strong></td><td>{account.name}{account.is_required && <small className="accounting-required-note">Required</small>}</td><td className="text-capitalize">{account.account_type}</td><td>{account.group_name}</td><td className="text-end">{formatMoney(account.balance)}</td><td><span className={`accounting-source-tag${account.is_system ? '' : ' is-custom'}`}>{account.is_system ? 'System' : 'Custom'}</span></td><td><div className="accounting-account-actions"><button className="btn btn-sm btn-outline-primary" type="button" disabled={saving} onClick={() => openEdit(account)}><i className="bx bx-edit-alt me-1" />Edit</button><button className="btn btn-sm btn-outline-danger" type="button" disabled={saving || !account.can_delete} title={!account.can_delete ? (account.is_required ? 'Required system account' : 'Account has journal history') : 'Delete account'} onClick={() => deleteAccount(account)}><i className="bx bx-trash me-1" />Delete</button></div></td></tr>)}</tbody></table></div>}
+        <div className="data-card-toolbar accounting-accounts-toolbar"><div><h2>All accounts</h2><span className="muted-copy">{visibleAccounts.length} account(s) · system accounts are protected from deletion.</span></div><div className="accounting-date-filters"><label className="search-box"><i className="bx bx-search" /><input aria-label="Search accounts" placeholder="Search code or name" value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} /></label><label className="compact-field"><span>Type</span><select value={type} onChange={(event) => { setPage(1); setType(event.target.value); }}><option value="">All account types</option>{types.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div></div>
+        {loading ? <div className="loading-state">Loading accounts…</div> : visibleAccounts.length === 0 ? <div className="empty-state"><h3>No accounts match</h3><p>Try changing your search or account type.</p></div> : <><div className="table-responsive"><table className="business-table chart-accounts-table"><thead><tr><th>Code</th><th>Account name</th><th>Account type</th><th>Group</th><th className="text-end">Balance</th><th>Source</th><th>Actions</th></tr></thead><tbody>{pagedAccounts.map((account) => <tr key={account.account_code}><td><strong>{account.display_code}</strong></td><td>{account.name}{account.is_required && <small className="accounting-required-note">Required</small>}</td><td className="text-capitalize">{account.account_type}</td><td>{account.group_name}</td><td className="text-end">{formatMoney(account.balance)}</td><td><span className={`accounting-source-tag${account.is_system ? '' : ' is-custom'}`}>{account.is_system ? 'System' : 'Custom'}</span></td><td><div className="accounting-account-actions"><button className="btn btn-sm btn-outline-primary" type="button" disabled={saving} onClick={() => openEdit(account)}><i className="bx bx-edit-alt me-1" />Edit</button><button className="btn btn-sm btn-outline-danger" type="button" disabled={saving || !account.can_delete} title={!account.can_delete ? (account.is_required ? 'Required system account' : 'Account has journal history') : 'Delete account'} onClick={() => deleteAccount(account)}><i className="bx bx-trash me-1" />Delete</button></div></td></tr>)}</tbody></table></div><PaginationControls page={page} meta={accountMeta} onChange={setPage} /></>}
       </section>
       {modalOpen && <div className="inventory-modal-backdrop"><section className="inventory-modal inventory-modal-narrow" role="dialog" aria-modal="true" aria-labelledby="account-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">BUSINESS LEDGER</span><h2 id="account-modal-title">{editingAccount ? 'Edit account' : 'Add account'}</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => { setModalOpen(false); setEditingAccount(null); }}><i className="bx bx-x" /></button></div><form onSubmit={save}><div className="inventory-modal-body"><div className="accounting-journal-form"><label className="inventory-field">Account code<input required maxLength="20" disabled={Boolean(editingAccount?.is_system)} value={form.display_code} onChange={(event) => setForm((current) => ({ ...current, display_code: event.target.value }))} /></label><label className="inventory-field">Account name<input required maxLength="120" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="inventory-field">Account type<select disabled={Boolean(editingAccount?.is_system || (editingAccount?.has_transactions))} value={form.account_type} onChange={(event) => setForm((current) => ({ ...current, account_type: event.target.value }))}>{types.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label className="inventory-field">Group name<input required maxLength="80" value={form.group_name} onChange={(event) => setForm((current) => ({ ...current, group_name: event.target.value }))} /></label><p className="small text-secondary mb-0">{editingAccount?.is_system ? 'System account codes and types are fixed to protect automatic postings.' : editingAccount?.has_transactions ? 'The account type cannot be changed because this account has journal history.' : 'Accounts with posted transactions are retained for audit history.'}</p></div></div><div className="inventory-modal-footer"><button type="button" className="btn btn-outline-secondary" onClick={() => { setModalOpen(false); setEditingAccount(null); }}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : editingAccount ? 'Save changes' : 'Save account'}</button></div></form></section></div>}
     </section>

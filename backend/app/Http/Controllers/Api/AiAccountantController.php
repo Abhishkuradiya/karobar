@@ -59,6 +59,7 @@ class AiAccountantController extends Controller
             'history.*.content' => ['nullable', 'string', 'max:4000'],
             'image' => ['nullable', 'string', 'max:12000000'],
             'conversation_id' => ['nullable', 'integer'],
+            'language' => ['nullable', Rule::in(['en', 'hi'])],
         ]);
         if (! empty($data['image'])) {
             $this->validateImageData($data['image']);
@@ -72,6 +73,7 @@ class AiAccountantController extends Controller
         }
 
         $business = $request->user()->activeBusiness;
+        $responseLanguage = $data['language'] ?? ($business->language === 'hi' ? 'hi' : 'en');
         $today = now()->toDateString();
         $monthStart = now()->startOfMonth()->toDateString();
         $monthEnd = now()->endOfMonth()->toDateString();
@@ -119,7 +121,7 @@ class AiAccountantController extends Controller
         $messages = [...$history, ['role' => 'user', 'content' => $data['message']]];
         $localAnswer = $this->localFinancialAnswer($data['message'], $context);
         if ($localAnswer) {
-            $suggestions = $this->suggestionsFor($data['message'], $context);
+            $suggestions = $this->suggestionsFor($data['message'], $context, $responseLanguage);
             $reply = $localAnswer['message'];
             return response()->json([...$this->saveConversation($request, $data, $reply, null), 'configured' => true, 'message' => $reply, 'kind' => 'answer', 'action' => null, 'suggestions' => $suggestions]);
         }
@@ -138,6 +140,7 @@ Return ONLY valid JSON with this shape: {"kind":"answer" or "proposal","message"
 For proposals, payload must match Karobar APIs. Sale fields: sale_date YYYY-MM-DD, payment_method cash|upi|card|bank|credit, customer_id nullable, customer_name nullable (the name the user mentioned), prices_include_gst boolean, export_under_lut boolean, notes nullable, items [{description,quantity,unit_rate,gst_rate,discount}]. Purchase fields are analogous with purchase_date, supplier_id, supplier_name, supplier_bill_number, prices_include_gst, claim_input_tax_credit, reverse_charge, items. Expense fields: expense_date, category, payment_method cash|upi|bank|card|unpaid, amount, gst_rate, claim_input_tax_credit, supplier_id nullable, note. Use null for unknown IDs and ask a clarification instead of guessing. Never fill an unknown numeric field with 0 or 1 merely to complete a proposal; leave it null or empty. Amounts are in INR.
 Product proposal fields are name, sku, barcode, hsn_sac, category_id, unit_code, gst_rate, purchase_price, selling_price, is_service, track_stock, batch_tracking, low_stock_threshold, opening_quantity, and opening_unit_cost. When the user asks to add/create a product and provides its name, return a product proposal immediately; leave unknown fields empty for the form instead of asking for all details in plain text.
 PROMPT;
+        $system .= "\nThe selected response language is {$responseLanguage}. When it is hi, reply in Hindi and provide all follow-up suggestions in Hindi, not English.";
         $payload = [
             'model' => $setting->model,
             'max_tokens' => min((int) $setting->max_tokens, 900),
@@ -162,7 +165,7 @@ PROMPT;
             $action = $action ? $this->sanitizeAction($action, $data['message']) : null;
             $kind = $action ? 'proposal' : ($parsed['kind'] ?? 'answer');
             $reply = $parsed['message'] ?? $text;
-            return response()->json([...$this->saveConversation($request, $data, $reply, $action), 'configured' => true, 'message' => $reply, 'kind' => $kind, 'action' => $action, 'suggestions' => $this->suggestionsFor($data['message'], $context)]);
+            return response()->json([...$this->saveConversation($request, $data, $reply, $action), 'configured' => true, 'message' => $reply, 'kind' => $kind, 'action' => $action, 'suggestions' => $this->suggestionsFor($data['message'], $context, $responseLanguage)]);
         } catch (\Throwable $e) {
             report($e);
             return response()->json(['message' => 'AI service is temporarily unavailable. Your books were not changed.'], 502);
@@ -273,9 +276,21 @@ PROMPT;
         if (preg_match('/\b(expense|expenses|kharcha|kharch)\b/u', $lower)) return ['message' => ucfirst($periodLabel).' recorded expenses are '.$money($expenses).'.'];
         return null;
     }
-    private function suggestionsFor(string $message, array $context): array
+    private function suggestionsFor(string $message, array $context, string $language = 'en'): array
     {
         $lower = mb_strtolower($message);
+        if ($language === 'hi') {
+            if (preg_match('/\b(stock|inventory|product|maal|samaan|reorder|expiry)\b/u', $lower)) {
+                return ['कौन से उत्पाद का स्टॉक कम है?', 'मेरे स्टॉक की कुल कीमत बताओ', 'कौन से बैच जल्द समाप्त होंगे?'];
+            }
+            if (preg_match('/\b(customer|customer ka|balance|udhaar|receivable|paise)\b/u', $lower)) {
+                return ['मुझसे किसे पैसे लेने हैं?', 'शर्मा ग्राहक का लेजर दिखाओ', 'बकाया ग्राहक इनवॉइस दिखाओ'];
+            }
+            if (preg_match('/\b(profit|sales|sale|purchase|expense|kharcha|p&l)\b/u', $lower)) {
+                return ['इस महीने की तुलना पिछले महीने से करो', 'सबसे ज्यादा बकाया किस ग्राहक का है?', 'कम स्टॉक वाले उत्पाद दिखाओ'];
+            }
+            return ['इस महीने का लाभ कितना है?', 'मुझसे किसे पैसे लेने हैं?', count($context['inventory_alerts'] ?? []) ? 'जिन उत्पादों को फिर से मंगाना है वे दिखाओ' : 'आज की बिक्री दिखाओ'];
+        }
         if (preg_match('/\b(stock|inventory|product|maal|samaan|reorder|expiry)\b/u', $lower)) {
             return ['Which products are low in stock?', 'Show my stock value', 'Which batches expire soon?'];
         }

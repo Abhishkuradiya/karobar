@@ -28,6 +28,7 @@ class ExpenseApiTest extends TestCase
             ->assertJsonPath('total', '1180.00')
             ->assertJsonPath('amount_paid', '1180.00')
             ->assertJsonPath('balance_due', '0.00')
+            ->assertJsonPath('expense_number', 'EXP0001')
             ->json();
 
         $entryId = $expense['current_journal_entry_id'];

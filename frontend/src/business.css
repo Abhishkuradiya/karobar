@@ -752,6 +752,7 @@ textarea {
 
 .business-table {
   width: 100%;
+  min-width: 760px;
   border-collapse: collapse;
   font-size: 12px;
 }
@@ -774,6 +775,28 @@ textarea {
   color: #57566b;
   border-bottom: 1px solid #f3f2f7;
   vertical-align: middle;
+}
+
+/* Keep data columns readable on wide tables; the surrounding .table-responsive
+   provides horizontal scrolling on smaller screens. */
+.business-table th,
+.business-table td {
+  min-width: 110px;
+}
+
+.business-table th:first-child,
+.business-table td:first-child {
+  min-width: 72px;
+}
+
+.business-table th:last-child,
+.business-table td:last-child {
+  min-width: 120px;
+}
+
+.business-table .text-end {
+  min-width: 105px;
+  white-space: nowrap;
 }
 
 .business-table tbody tr:last-child td {
@@ -901,12 +924,46 @@ textarea {
 
 .loading-state {
   display: flex;
-  min-height: 170px;
+  min-height: 150px;
   align-items: center;
   justify-content: center;
   gap: 10px;
   color: #77768a;
   font-size: 13px;
+  position: relative;
+  overflow: hidden;
+  border: 1px solid #ecebf5;
+  border-radius: 14px;
+  background: linear-gradient(110deg, #fff 25%, #f7f6fc 37%, #fff 63%);
+  background-size: 400% 100%;
+  animation: loading-shimmer 1.45s ease-in-out infinite;
+}
+
+.loading-state::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 2px solid #d9d6fb;
+  border-top-color: #5a4be7;
+  border-radius: 50%;
+  animation: loading-spin .75s linear infinite;
+}
+
+/* Older screens still render an inline Bootstrap spinner. The shared loader
+   supplies the only indicator so loading states never show double circles. */
+.loading-state .spinner-border,
+.reports-loading .spinner-border {
+  display: none !important;
+}
+
+@keyframes loading-shimmer {
+  0% { background-position: 100% 0; }
+  100% { background-position: -100% 0; }
+}
+
+@keyframes loading-spin {
+  to { transform: rotate(360deg); }
 }
 
 .pagination-bar {
@@ -3068,4 +3125,93 @@ textarea {
   .business-switcher-wrap {
     margin-right: 0;
   }
+}
+
+.voice-form-assistant {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  border: 1px solid #e4e1f4;
+  border-radius: 12px;
+  background: #faf9ff;
+  color: #77738b;
+}
+
+.voice-form-button,
+.voice-review-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 7px 12px;
+  border: 1px solid #d9d4ff;
+  border-radius: 9px;
+  background: #fff;
+  color: #5145e5;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.voice-review-button {
+  border-color: #e1dfeb;
+  color: #5f5b70;
+}
+
+.voice-form-button:hover,
+.voice-form-button.is-listening,
+.voice-review-button:hover {
+  background: #f0eeff;
+  border-color: #655be8;
+  box-shadow: 0 0 0 4px rgba(101, 91, 232, .1);
+}
+
+.voice-form-button.is-listening {
+  animation: voice-form-listening 1.35s ease-in-out infinite;
+}
+
+.page-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.voice-command-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 40px;
+  padding: 0 13px;
+  border: 1px solid #ddd9ff;
+  border-radius: 10px;
+  background: #fff;
+  color: #5145e5;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.voice-command-button:hover,
+.voice-command-button.is-listening {
+  background: #f0eeff;
+  border-color: #655be8;
+  box-shadow: 0 0 0 4px rgba(101, 91, 232, .1);
+}
+
+.voice-command-button.is-listening {
+  animation: voice-form-listening 1.35s ease-in-out infinite;
+}
+
+.voice-form-assistant small {
+  flex: 1 1 220px;
+  font-size: 11px;
+  line-height: 1.4;
+}
+
+@keyframes voice-form-listening {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(101, 91, 232, .22); }
+  50% { box-shadow: 0 0 0 6px rgba(101, 91, 232, .12); }
 }

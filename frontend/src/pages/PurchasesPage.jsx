@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Link, useLocation } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import api from '../api/axios';
 import MessageBanner from '../components/MessageBanner';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
+import { VoiceCommandButton } from '../components/VoiceFormAssistant';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 const paymentLabels = {
@@ -18,6 +19,7 @@ const paymentLabels = {
 export default function PurchasesPage() {
   const { confirm } = useFeedback();
   const location = useLocation();
+  const navigate = useNavigate();
   const [purchases, setPurchases] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [filters, setFilters] = useState({ searchInput: '', search: '', fromInput: '', toInput: '', from: '', to: '' });
@@ -25,6 +27,11 @@ export default function PurchasesPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState(() => location.state?.notice || '');
+
+  useEffect(() => {
+    if (!location.state?.notice) return;
+    navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+  }, [location.pathname, location.search, location.state, navigate]);
 
   const fetchPurchases = useCallback(() => api.get('/purchases', {
     params: {
@@ -115,7 +122,7 @@ export default function PurchasesPage() {
           <h1>Purchases</h1>
           <p>Record supplier bills and keep GST, payments and payables in sync.</p>
         </div>
-        <Link className="btn btn-primary" to="/purchases/new"><i className="bx bx-plus me-1" /> New purchase</Link>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('purchase') || command.includes('kharid')) navigate('/purchases/new'); }} /><Link className="btn btn-primary" to="/purchases/new"><i className="bx bx-plus me-1" /> New purchase</Link></div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />

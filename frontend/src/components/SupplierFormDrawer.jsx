@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import api from '../api/axios';
 import { indiaStates } from '../utils/indiaStates';
 import { getErrorMessage } from '../utils/format';
 import MessageBanner from './MessageBanner';
+import VoiceFormAssistant from './VoiceFormAssistant';
 
 const msmeTypes = [
   { value: 'not_known', label: 'Not MSME / not known' },
@@ -29,6 +30,7 @@ export default function SupplierFormDrawer({ supplier, onClose, onSaved }) {
   const [form, setForm] = useState(() => createForm(supplier));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const supplierFormRef = useRef(null);
   const msmeCreditDays = ['micro', 'small'].includes(form.msme_type);
 
   const updateField = (event) => {
@@ -73,7 +75,8 @@ export default function SupplierFormDrawer({ supplier, onClose, onSaved }) {
       if (event.target === event.currentTarget) onClose();
     }}>
       <aside className="customer-drawer" role="dialog" aria-modal="true" aria-labelledby="supplier-drawer-title">
-        <form className="customer-drawer-form" onSubmit={submit}>
+        <form ref={supplierFormRef} className="customer-drawer-form" onSubmit={submit}>
+          <VoiceFormAssistant formRef={supplierFormRef} />
           <div className="drawer-heading">
             <div>
               <span className="eyebrow">{supplier ? 'SUPPLIER DETAILS' : 'NEW SUPPLIER'}</span>

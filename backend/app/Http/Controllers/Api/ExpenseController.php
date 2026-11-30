@@ -8,7 +8,6 @@ use App\Models\JournalEntry;
 use App\Models\ScanBill;
 use App\Models\Supplier;
 use App\Models\User;
-use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Http\JsonResponse;
@@ -126,11 +125,7 @@ class ExpenseController extends Controller
             ]);
 
             $expense->update([
-                'expense_number' => sprintf(
-                    'EXP-%s-%06d',
-                    Carbon::parse($expense->expense_date)->format('Ymd'),
-                    $expense->id
-                ),
+                'expense_number' => 'EXP'.str_pad((string) $expense->id, 4, '0', STR_PAD_LEFT),
             ]);
             $this->postJournal($expense);
             $scanBill?->update(['status' => 'recorded']);

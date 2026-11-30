@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { getErrorMessage, formatMoney } from '../utils/format';
 import { expenseCategories, quickExpenseCategories, moreExpenseCategories } from '../utils/expenseCategories';
 import MessageBanner from './MessageBanner';
+import VoiceFormAssistant from './VoiceFormAssistant';
 
 const paymentOptions = [
   { value: 'cash', label: 'Cash', icon: 'bx-money' },
@@ -41,6 +42,7 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
   const [loadingSuppliers, setLoadingSuppliers] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const expenseFormRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -113,7 +115,8 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
       if (event.target === event.currentTarget && !saving) onClose();
     }}>
       <aside className="expense-drawer" role="dialog" aria-modal="true" aria-labelledby="expense-drawer-title">
-        <form className="expense-drawer-form" onSubmit={submit}>
+        <form ref={expenseFormRef} className="expense-drawer-form" onSubmit={submit}>
+          <VoiceFormAssistant formRef={expenseFormRef} />
           <div className="expense-drawer-heading">
             <div className="expense-heading-icon"><i className={`bx ${expense ? 'bx-edit-alt' : 'bx-receipt'}`} /></div>
             <div className="expense-heading-copy">

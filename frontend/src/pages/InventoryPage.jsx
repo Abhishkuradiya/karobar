@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useLocation } from 'react-router-dom';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
@@ -6,6 +6,7 @@ import PaginationControls from '../components/PaginationControls';
 import './inventory-banking-invoices.css';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
+import VoiceFormAssistant, { VoiceCommandButton } from '../components/VoiceFormAssistant';
 
 const gstRates = ['0', '0.25', '3', '5', '12', '18', '28', '40'];
 const emptyProduct = () => ({
@@ -47,6 +48,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const productFormRef = useRef(null);
 
   useEffect(() => {
     setTab(routeTab);
@@ -208,7 +210,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
           <h1>Inventory</h1>
           <p>Keep product details, on-hand quantities and reorder needs up to date.</p>
         </div>
-        {tab === 'products' && <button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button>}
+        {tab === 'products' && <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('product') || command.includes('inventory') || command.includes('item')) openNewProduct(); }} /><button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button></div>}
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
@@ -220,9 +222,9 @@ export default function InventoryPage({ initialTab = 'products' }) {
             <i className={`bx ${item.icon}`} /> {item.label}
           </button>
         ))}
-        <button type="button" className="inventory-category-button" onClick={() => { setCategoryModal(true); setError(''); }}>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('categor')) { setCategoryModal(true); setError(''); } }} /><button type="button" className="inventory-category-button" onClick={() => { setCategoryModal(true); setError(''); }}>
           <i className="bx bx-category" /> Categories
-        </button>
+        </button></div>
       </div>
 
       {tab === 'products' && (
@@ -247,7 +249,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
                 {products.map((product, index) => {
                   const low = product.track_stock && product.low_stock_threshold !== null && Number(product.current_stock) <= Number(product.low_stock_threshold);
                   return <tr key={product.id}><td>{(page - 1) * (meta.per_page || 50) + index + 1}</td>
-                    <td><strong>{product.name}</strong><small className="table-subtext">{product.sku ? `SKU ${product.sku}` : product.hsn_sac ? `HSN ${product.hsn_sac}` : product.is_service ? 'Service' : 'No SKU'}</small></td>
+                    <td><strong>{product.name}</strong><small className="table-subtext">{product.sku || (product.hsn_sac ? `HSN ${product.hsn_sac}` : product.is_service ? 'Service' : 'No SKU')}</small></td>
                     <td>{product.category?.name || '—'}</td><td>{Number(product.gst_rate)}%</td>
                     <td className="text-end">{formatMoney(product.purchase_price)}</td><td className="text-end">{formatMoney(product.selling_price)}</td>
                     <td className="text-end">{product.track_stock ? `${Number(product.current_stock).toLocaleString()} ${product.unit_code || ''}` : 'Not tracked'}</td>
@@ -267,10 +269,10 @@ export default function InventoryPage({ initialTab = 'products' }) {
 
       {tab === 'transfers' && <section className="data-card branch-transfer-notice"><span className="summary-icon summary-icon-violet"><i className="bx bx-transfer-alt" /></span><div><h2>Branch transfers are not enabled</h2><p>Enable multi-branch support for this business before transferring stock between locations. Your stock remains available in this business inventory.</p></div><span className="inventory-status">Unavailable</span></section>}
 
-      {productModal && <div className="inventory-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setProductModal(null); }}><section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="product-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">ITEM DETAILS</span><h2 id="product-modal-title">{productModal.mode === 'edit' ? 'Edit product' : 'Add product'}</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setProductModal(null)}><i className="bx bx-x" /></button></div><form onSubmit={saveProduct}><div className="inventory-modal-body">
+      {productModal && <div className="inventory-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) setProductModal(null); }}><section className="inventory-modal" role="dialog" aria-modal="true" aria-labelledby="product-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">ITEM DETAILS</span><h2 id="product-modal-title">{productModal.mode === 'edit' ? 'Edit product' : 'Add product'}</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setProductModal(null)}><i className="bx bx-x" /></button></div><form ref={productFormRef} onSubmit={saveProduct}><VoiceFormAssistant formRef={productFormRef} /><div className="inventory-modal-body">
         <div className="inventory-form-grid"><label className="inventory-field inventory-field-wide">Product or service name<input required name="name" maxLength="180" value={productForm.name} onChange={updateProductField} /></label>
-          <label className="inventory-field">SKU<input name="sku" maxLength="60" value={productForm.sku} onChange={updateProductField} /></label><label className="inventory-field">Barcode<input name="barcode" maxLength="80" value={productForm.barcode} onChange={updateProductField} /></label>
-          <label className="inventory-field">HSN / SAC<input name="hsn_sac" maxLength="20" value={productForm.hsn_sac} onChange={updateProductField} /></label><label className="inventory-field">Category<select name="category_id" value={productForm.category_id} onChange={updateProductField}><option value="">No category</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
+          <label className="inventory-field">SKU<input name="sku" maxLength="11" pattern="SKU[0-9]{7,8}" title="Use SKU followed by 7 or 8 digits, or leave it blank for automatic generation." placeholder="Auto: SKU0000001" value={productForm.sku} onChange={updateProductField} /></label><label className="inventory-field">Barcode<input name="barcode" maxLength="80" value={productForm.barcode} onChange={updateProductField} /></label>
+          <label className="inventory-field">HSN / SAC<input name="hsn_sac" maxLength="20" value={productForm.hsn_sac} onChange={updateProductField} /></label><label className="inventory-field">Category <span className="required-mark">*</span><select required name="category_id" value={productForm.category_id} onChange={updateProductField}><option value="">Select category</option>{categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label>
           <label className="inventory-field">Unit<select name="unit_code" value={productForm.unit_code} onChange={updateProductField}>{[['pcs','Pieces'],['kg','Kilograms'],['g','Grams'],['l','Litres'],['ml','Millilitres'],['m','Metres'],['box','Boxes'],['set','Sets'],['hr','Hours'],['day','Days']].map(([value,label]) => <option value={value} key={value}>{label}</option>)}</select></label><label className="inventory-field">GST rate<select name="gst_rate" value={productForm.gst_rate} onChange={updateProductField}>{gstRates.map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label>
           <label className="inventory-field">Purchase price<input type="number" min="0" step="0.01" name="purchase_price" value={productForm.purchase_price} onChange={updateProductField} /></label><label className="inventory-field">Selling price<input type="number" min="0" step="0.01" name="selling_price" value={productForm.selling_price} onChange={updateProductField} /></label>
           <label className="inventory-field">Low-stock alert<input type="number" min="0" step="0.001" name="low_stock_threshold" value={productForm.low_stock_threshold} onChange={updateProductField} /></label>

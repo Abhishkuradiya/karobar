@@ -75,6 +75,10 @@ export default function SettingsPage() {
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const [accountError, setAccountError] = useState('');
+  const [accountNotice, setAccountNotice] = useState('');
+  const [passwordError, setPasswordError] = useState('');
+  const [passwordNotice, setPasswordNotice] = useState('');
 
   useEffect(() => {
     let active = true;
@@ -126,12 +130,14 @@ export default function SettingsPage() {
   const saveAccount = async (event) => {
     event.preventDefault();
     clearAlerts();
+    setAccountError('');
+    setAccountNotice('');
     setSavingAccount(true);
     try {
       await updateProfile(accountForm);
-      setNotice('Account profile saved.');
+      setAccountNotice('Account profile saved.');
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Could not save the account profile.'));
+      setAccountError(getErrorMessage(requestError, 'Could not save the account profile.'));
     } finally {
       setSavingAccount(false);
     }
@@ -140,13 +146,15 @@ export default function SettingsPage() {
   const savePassword = async (event) => {
     event.preventDefault();
     clearAlerts();
+    setPasswordError('');
+    setPasswordNotice('');
     setSavingPassword(true);
     try {
       await api.patch('/account/password', passwordForm);
       setPasswordForm(emptyPasswordForm);
-      setNotice('Password changed successfully.');
+      setPasswordNotice('Password changed successfully.');
     } catch (requestError) {
-      setError(getErrorMessage(requestError, 'Could not change the password.'));
+      setPasswordError(getErrorMessage(requestError, 'Could not change the password.'));
     } finally {
       setSavingPassword(false);
     }
@@ -188,7 +196,7 @@ export default function SettingsPage() {
         <p>Manage your business details, sign-in profile, and in-app notifications.</p>
       </header>
 
-      <MessageBanner message={error || notice} type={error ? 'error' : 'success'} onDismiss={clearAlerts} />
+      <MessageBanner message={activeTab === 'account' ? '' : error || notice} type={error ? 'error' : 'success'} onDismiss={clearAlerts} />
 
       <nav className="settings-tabs" aria-label="Settings sections">
         {[
@@ -320,6 +328,7 @@ export default function SettingsPage() {
             <div className="settings-section-heading">
               <div><span className="eyebrow">YOUR SIGN-IN</span><h2>Account profile</h2><p>Update the name and email address associated with your account.</p></div>
             </div>
+            <MessageBanner message={accountError || accountNotice} type={accountError ? 'error' : 'success'} onDismiss={() => { setAccountError(''); setAccountNotice(''); }} />
             <form onSubmit={saveAccount}>
               <div className="settings-field-grid">
                 <label className="settings-field">
@@ -341,6 +350,7 @@ export default function SettingsPage() {
             <div className="settings-section-heading">
               <div><span className="eyebrow">PASSWORD</span><h2>Change password</h2><p>Confirm your current password before choosing a new one.</p></div>
             </div>
+            <MessageBanner message={passwordError || passwordNotice} type={passwordError ? 'error' : 'success'} onDismiss={() => { setPasswordError(''); setPasswordNotice(''); }} />
             <form onSubmit={savePassword}>
               <div className="settings-field-grid">
                 <label className="settings-field settings-field-wide">

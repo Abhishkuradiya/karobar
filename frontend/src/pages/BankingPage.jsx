@@ -3,6 +3,7 @@ import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
+import { VoiceCommandButton } from '../components/VoiceFormAssistant';
 import './inventory-banking-invoices.css';
 
 const emptyAccount = () => ({ name: '', bank_name: '', account_number: '', ifsc: '', upi_id: '' });
@@ -212,7 +213,7 @@ export default function BankingPage() {
     <section className="page-stack">
       <div className="page-heading">
         <div><span className="eyebrow">CASH & BANK RECONCILIATION</span><h1>Banking</h1><p>Import statements and match each bank transaction to your books.</p></div>
-        <button className="btn btn-primary" type="button" onClick={() => { setEditingAccount(null); setAccountForm(emptyAccount()); setAccountModal(true); setError(''); }}><i className="bx bx-plus me-1" /> Add bank account</button>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('bank') || command.includes('account')) { setEditingAccount(null); setAccountForm(emptyAccount()); setAccountModal(true); setError(''); } }} /><button className="btn btn-primary" type="button" onClick={() => { setEditingAccount(null); setAccountForm(emptyAccount()); setAccountModal(true); setError(''); }}><i className="bx bx-plus me-1" /> Add bank account</button></div>
       </div>
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
       <MessageBanner message={error} type="error" onDismiss={() => setError('')} />

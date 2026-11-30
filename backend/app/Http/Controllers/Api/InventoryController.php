@@ -26,7 +26,7 @@ class InventoryController extends Controller
     {
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
-            'category_id' => ['nullable', 'integer'],
+            'category_id' => ['required', 'integer'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
         ]);
         $user = $request->user();
@@ -109,7 +109,7 @@ class InventoryController extends Controller
                 'business_id' => $businessId,
                 'category_id' => $validated['category_id'] ?? null,
                 'name' => $validated['name'],
-                'sku' => $validated['sku'] ?? null,
+                'sku' => $validated['sku'] ?? $this->nextSku($businessId),
                 'barcode' => $validated['barcode'] ?? null,
                 'hsn_sac' => $validated['hsn_sac'] ?? null,
                 'unit_code' => $validated['unit_code'] ?? null,
@@ -405,7 +405,7 @@ class InventoryController extends Controller
         return [
             'category_id' => ['nullable', 'integer'],
             'name' => ['required', 'string', 'max:180'],
-            'sku' => ['nullable', 'string', 'max:60', $unique('sku')],
+            'sku' => ['nullable', 'string', 'between:10,11', 'regex:/^SKU[0-9]{7,8}$/', $unique('sku')],
             'barcode' => ['nullable', 'string', 'max:80', $unique('barcode')],
             'hsn_sac' => ['nullable', 'string', 'max:20'],
             'unit_code' => ['nullable', 'string', 'max:8'],
@@ -467,6 +467,26 @@ class InventoryController extends Controller
                 $request->merge([$field => $value !== '' ? $value : null]);
             }
         }
+    }
+
+    private function nextSku(int $businessId): string
+    {
+        $highest = Product::query()
+            ->where('business_id', $businessId)
+            ->where('sku', 'like', 'SKU%')
+            ->lockForUpdate()
+            ->pluck('sku')
+            ->map(static fn ($sku) => preg_match('/^SKU(\d{7,8})$/', (string) $sku, $matches) ? (int) $matches[1] : 0)
+            ->max() ?? 0;
+
+        $next = $highest + 1;
+        if ($next > 99999999) {
+            throw ValidationException::withMessages([
+                'sku' => ['Automatic SKU generation has reached its limit for this business. Enter an available SKU.'],
+            ]);
+        }
+
+        return 'SKU'.str_pad((string) $next, 7, '0', STR_PAD_LEFT);
     }
 
     private function assertCategory(int $userId, int $businessId, ?int $categoryId): void

@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import api from '../api/axios';
 import { indiaStates } from '../utils/indiaStates';
 import { getErrorMessage } from '../utils/format';
 import MessageBanner from './MessageBanner';
+import VoiceFormAssistant from './VoiceFormAssistant';
 
 function createForm(customer) {
   return {
@@ -21,6 +22,7 @@ export default function CustomerFormDrawer({ customer, onClose, onSaved }) {
   const [form, setForm] = useState(() => createForm(customer));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const customerFormRef = useRef(null);
 
   const updateField = (event) => {
     const { name, value } = event.target;
@@ -61,7 +63,8 @@ export default function CustomerFormDrawer({ customer, onClose, onSaved }) {
       if (event.target === event.currentTarget) onClose();
     }}>
       <aside className="customer-drawer" role="dialog" aria-modal="true" aria-labelledby="customer-drawer-title">
-        <form className="customer-drawer-form" onSubmit={submit}>
+        <form ref={customerFormRef} className="customer-drawer-form" onSubmit={submit}>
+          <VoiceFormAssistant formRef={customerFormRef} />
           <div className="drawer-heading">
             <div>
               <span className="eyebrow">{customer ? 'CUSTOMER DETAILS' : 'NEW CONTACT'}</span>

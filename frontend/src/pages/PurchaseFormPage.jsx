@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import SupplierFormDrawer from '../components/SupplierFormDrawer';
 import api from '../api/axios';
 import MessageBanner from '../components/MessageBanner';
+import VoiceFormAssistant from '../components/VoiceFormAssistant';
 import { formatMoney, getErrorMessage } from '../utils/format';
 
 const paymentMethods = [
@@ -106,6 +107,7 @@ export default function PurchaseFormPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const purchaseFormRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -262,7 +264,8 @@ export default function PurchaseFormPage() {
 
       <MessageBanner message={error} type="error" onDismiss={() => setError('')} />
 
-      <form className="sale-entry-layout" onSubmit={savePurchase}>
+      <VoiceFormAssistant formRef={purchaseFormRef} />
+      <form ref={purchaseFormRef} className="sale-entry-layout" onSubmit={savePurchase}>
         <div className="sale-entry-main">
           <section className="form-panel">
             <div className="customer-select-row">

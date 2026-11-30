@@ -315,6 +315,26 @@
 
 .reports-loading {
   display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+  border-style: solid;
+  background: linear-gradient(110deg, #fff 25%, #f7f6fc 37%, #fff 63%);
+  background-size: 400% 100%;
+  animation: loading-shimmer 1.45s ease-in-out infinite;
+}
+
+.reports-loading::before {
+  content: '';
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
+  border: 2px solid #d9d6fb;
+  border-top-color: #5a4be7;
+  border-radius: 50%;
+  animation: loading-spin .75s linear infinite;
 }
 
 .reports-empty > i {
