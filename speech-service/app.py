@@ -9,6 +9,16 @@ from faster_whisper import WhisperModel
 app = FastAPI(title="Karobar Faster Whisper Service")
 
 
+@app.get("/")
+def root():
+    return {
+        "service": "Karobar Faster Whisper",
+        "status": "ok",
+        "engine": "faster-whisper",
+        "endpoints": {"health": "/health", "transcription": "POST /transcribe"},
+    }
+
+
 @lru_cache(maxsize=1)
 def model():
     size = os.getenv("WHISPER_MODEL", "small")
