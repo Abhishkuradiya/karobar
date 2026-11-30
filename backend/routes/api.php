@@ -25,6 +25,7 @@ use App\Http\Controllers\Api\ScanBillController;
 use App\Http\Controllers\Api\SettingsController;
 use App\Http\Controllers\Api\SupplierController;
 use App\Http\Controllers\Api\SupportRequestController;
+use App\Http\Controllers\Api\VoiceTranscriptionController;
 use App\Http\Middleware\EnsureActiveBusiness;
 use Illuminate\Support\Facades\Route;
 
@@ -38,6 +39,7 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'user']);
     Route::patch('/account/profile', [AuthController::class, 'updateProfile']);
     Route::patch('/account/password', [AuthController::class, 'updatePassword']);
+    Route::post('/voice/transcribe', [VoiceTranscriptionController::class, 'transcribe'])->middleware('throttle:20,1');
     Route::post('/logout', [AuthController::class, 'logout']);
     Route::get('/businesses', [BusinessController::class, 'index']);
     Route::post('/businesses', [BusinessController::class, 'store']);

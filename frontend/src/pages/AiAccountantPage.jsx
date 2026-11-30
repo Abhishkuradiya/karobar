@@ -1,6 +1,7 @@
 ﻿import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/useAuth';
 import api from '../api/axios';
+import { transcribeAudio } from '../api/voice';
 import { useFeedback } from '../context/FeedbackContext';
 import { getErrorMessage } from '../utils/format';
 import MessageBanner from '../components/MessageBanner';
@@ -125,6 +126,7 @@ export default function AiAccountantPage() {
   const [proposalError, setProposalError] = useState('');
   const fileRef = useRef(null);
   const recognitionRef = useRef(null);
+  const recorderRef = useRef(null);
 
   useEffect(() => {
     setMessages([]); setPending(null); setConversationId(null); setError('');
@@ -132,7 +134,7 @@ export default function AiAccountantPage() {
     setSettingsError('');
     Promise.all([api.get('/ai-accountant/settings'), api.get('/ai-accountant/conversations'), api.get('/customers', { params: { per_page: 50 } }), api.get('/suppliers', { params: { per_page: 50 } }), api.get('/inventory/products', { params: { per_page: 50 } }), api.get('/inventory/categories'), api.get('/banking/accounts')]).then(([settingsResponse, conversationsResponse, customersResponse, suppliersResponse, productsResponse, categoriesResponse, banksResponse]) => { setSettings(settingsResponse.data); setConversations(conversationsResponse.data.data || []); setLookups({ customers: customersResponse.data.data || [], suppliers: suppliersResponse.data.data || [], products: productsResponse.data.data || [], categories: categoriesResponse.data.data || [], bankAccounts: banksResponse.data.data || [] }); }).catch((requestError) => setSettingsError(getErrorMessage(requestError, 'Could not load the AI Accountant. Please try again.'))).finally(() => setSettingsLoading(false));
   }, [activeBusiness?.id]);
-  useEffect(() => () => { recognitionRef.current?.stop(); }, []);
+  useEffect(() => () => { recognitionRef.current?.stop(); recorderRef.current?.stop(); }, []);
   useEffect(() => {
     const query = pending?.type === 'sale' ? String(pending.payload?.customer_name || '').trim() : '';
     if (!query) { setCustomerMatches([]); return undefined; }
@@ -173,20 +175,30 @@ export default function AiAccountantPage() {
   const handleCustomerAdded = (customer) => { setLookups((current) => ({ ...current, customers: [...current.customers.filter((item) => item.id !== customer.id), customer].sort((a, b) => a.name.localeCompare(b.name)) })); setPending((current) => current ? { ...current, payload: { ...current.payload, customer_id: customer.id, customer_name: customer.name } } : current); };
 
   const toggleMic = () => {
-    const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SpeechRecognition) { setError('Voice input is not supported in this browser. You can still type your message.'); return; }
-    if (listening) { recognitionRef.current?.stop(); return; }
-    const recognition = new SpeechRecognition();
-    recognition.lang = activeBusiness?.language === 'hi' ? 'hi-IN' : 'en-IN';
-    recognition.continuous = false;
-    recognition.interimResults = true;
-    recognition.maxAlternatives = 3;
-    recognition.onstart = () => setListening(true);
-    recognition.onend = () => setListening(false);
-    recognition.onerror = (event) => { setListening(false); if (event.error !== 'aborted' && event.error !== 'no-speech') setError('Voice input stopped. Please try again or type instead.'); };
-    recognition.onresult = (event) => setInput(Array.from(event.results).map((result) => result[0].transcript).join(''));
-    recognitionRef.current = recognition;
-    try { recognition.start(); } catch { setListening(false); setError('Could not start voice input. Please try again.'); }
+    if (listening) { recognitionRef.current?.stop(); recorderRef.current?.stop(); return; }
+    const browserFallback = () => {
+      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SpeechRecognition) { setError('Voice input is not available in this browser. You can still type your message.'); return; }
+      const recognition = new SpeechRecognition(); recognition.lang = activeBusiness?.language === 'hi' ? 'hi-IN' : 'en-IN'; recognition.continuous = false; recognition.interimResults = true; recognition.maxAlternatives = 3;
+      recognition.onstart = () => setListening(true); recognition.onend = () => setListening(false);
+      recognition.onerror = (event) => { setListening(false); if (event.error !== 'aborted' && event.error !== 'no-speech') setError('Voice input stopped. Please try again or type instead.'); };
+      recognition.onresult = (event) => setInput(Array.from(event.results).map((result) => result[0].transcript).join(''));
+      recognitionRef.current = recognition;
+      try { recognition.start(); } catch { setListening(false); setError('Could not start voice input. Please try again.'); }
+    };
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setError('Voice input is not available in this browser. You can still type your message.'); return; }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+      const recorder = new MediaRecorder(stream, { mimeType }); const chunks = []; recorderRef.current = recorder;
+      recorder.onstart = () => setListening(true);
+      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop()); setListening(false);
+        try { const result = await transcribeAudio(new Blob(chunks, { type: recorder.mimeType }), activeBusiness?.language === 'hi' ? 'hi' : 'en'); setInput(result.text || ''); }
+        catch { browserFallback(); }
+      };
+      recorder.start();
+    }).catch(() => browserFallback());
   };
 
   const attachImage = (event) => { const file = event.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => { setAttachedImage(String(reader.result || '')); setInput((value) => `${value}${value ? ' ' : ''}[Receipt attached: ${file.name}]`); }; reader.readAsDataURL(file); };
