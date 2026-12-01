@@ -1380,15 +1380,34 @@ Tickets are stored in-app. These endpoints do not send email or expose a staff-r
 
 AI endpoints require an active business. `POST /api/ai-accountant/chat` and `POST /api/ai-accountant/confirm` are rate limited to 30 requests/minute.
 
-### Settings status
+### Settings
 
-`GET /api/ai-accountant/settings`
+`GET /api/ai-accountant/settings` — requires authentication and an active business.
 
-Response `200`:
+Response `200` includes the full settings table data only when `APP_ENV=local`. This includes the plaintext `api_key`, so do not enable this in a shared or production environment.
 
 ```json
-{ "configured": false, "message": "AI Accountant is not configured yet. Ask your administrator to configure it on the server." }
+{
+  "configured": true,
+  "message": "AI Accountant is securely configured for this business.",
+  "data": [
+    {
+      "id": 1,
+      "provider": "omegaplus",
+      "api_key": "your-plaintext-api-key",
+      "base_url": "https://api.omegaplusapi.com",
+      "model": "claude-quantum-lite-1",
+      "temperature": 0.7,
+      "max_tokens": 2048,
+      "last_verified_at": null,
+      "created_at": "2026-11-26T15:00:00.000000Z",
+      "updated_at": "2026-11-26T15:00:00.000000Z"
+    }
+  ]
+}
 ```
+
+Outside the local environment, `data` is `null`. If the settings table is empty, the local response contains an empty `data` array and `configured` is `false`.
 
 ### List/open/delete conversations
 

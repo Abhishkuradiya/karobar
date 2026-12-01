@@ -13,7 +13,7 @@ class AiAccountantSetting extends Model
     ];
 
     protected $casts = [
-        'api_key' => 'encrypted',
+        'api_key' => 'string',
         'temperature' => 'float',
         'max_tokens' => 'integer',
         'last_verified_at' => 'datetime',

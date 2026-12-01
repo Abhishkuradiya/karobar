@@ -46,6 +46,9 @@ class AiAccountantController extends Controller
             'message' => $setting
                 ? 'AI Accountant is securely configured for this business.'
                 : 'AI Accountant is not configured yet. Ask your administrator to configure it on the server.',
+            'data' => app()->environment('local')
+                ? AiAccountantSetting::query()->get()->map(fn (AiAccountantSetting $row) => $row->getAttributes())
+                : null,
         ]);
     }
 
