@@ -8,6 +8,7 @@ import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
 import VoiceFormAssistant, { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 
 const currentMonth = () => {
   const date = new Date();
@@ -392,7 +393,7 @@ export function JournalPage() {
   return (
     <section className="page-stack">
       <PageHeading eyebrow="ACCOUNTING LEDGER" title="Journal" description="Review posted entries and create balanced manual adjustments.">
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('journal') || command.includes('adjustment') || command.includes('entry')) { setError(''); setModalOpen(true); } }} /><button type="button" className="btn btn-primary" onClick={() => { setError(''); setModalOpen(true); }}><i className="bx bx-plus me-1" /> New adjustment</button></div>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-journal') { setError(''); setModalOpen(true); } }} /><button type="button" className="btn btn-primary" onClick={() => { setError(''); setModalOpen(true); }}><i className="bx bx-plus me-1" /> New adjustment</button></div>
       </PageHeading>
       <PageAlerts error={error} notice={notice} onDismiss={() => setNotice('')} />
       <div className="summary-grid summary-grid-two"><SummaryCard icon="bx-notepad" label="Entries in view" value={summary.count} /><SummaryCard icon="bx-transfer-alt" label="Debits / credits" value={`${formatMoney(summary.debits)} / ${formatMoney(summary.credits)}`} tone="green" /></div>

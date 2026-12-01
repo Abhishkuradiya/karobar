@@ -4,6 +4,7 @@ import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
 import { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 import MessageBanner from '../components/MessageBanner';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
@@ -107,7 +108,7 @@ export default function SuppliersPage() {
           <h1>Suppliers</h1>
           <p>Manage supplier details, payment terms and balances due.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('supplier') || command.includes('vendor')) setDrawer({ supplier: null }); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ supplier: null })}>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-supplier') setDrawer({ supplier: null }); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ supplier: null })}>
           <i className="bx bx-plus me-1" /> Add supplier
         </button></div>
       </div>

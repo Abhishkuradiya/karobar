@@ -7,6 +7,7 @@ import './inventory-banking-invoices.css';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
 import VoiceFormAssistant, { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 
 const gstRates = ['0', '0.25', '3', '5', '12', '18', '28', '40'];
 const emptyProduct = () => ({
@@ -210,7 +211,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
           <h1>Inventory</h1>
           <p>Keep product details, on-hand quantities and reorder needs up to date.</p>
         </div>
-        {tab === 'products' && <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('product') || command.includes('inventory') || command.includes('item')) openNewProduct(); }} /><button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button></div>}
+        {tab === 'products' && <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const intent = getVoiceIntent(text); if (intent.type === 'new-product') openNewProduct(); else if (intent.type === 'view-inventory') setTab('products'); }} /><button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button></div>}
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
@@ -222,7 +223,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
             <i className={`bx ${item.icon}`} /> {item.label}
           </button>
         ))}
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('categor')) { setCategoryModal(true); setError(''); } }} /><button type="button" className="inventory-category-button" onClick={() => { setCategoryModal(true); setError(''); }}>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'category') { setCategoryModal(true); setError(''); } }} /><button type="button" className="inventory-category-button" onClick={() => { setCategoryModal(true); setError(''); }}>
           <i className="bx bx-category" /> Categories
         </button></div>
       </div>

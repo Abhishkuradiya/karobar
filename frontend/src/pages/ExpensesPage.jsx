@@ -7,6 +7,7 @@ import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import { getExpenseCategoryLabel } from '../utils/expenseCategories';
 import { useFeedback } from '../context/FeedbackContext';
 import { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 const paymentLabels = {
@@ -158,7 +159,7 @@ export default function ExpensesPage() {
           <h1>Expenses</h1>
           <p>Record operating costs and keep GST, payments and payables in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('expense') || command.includes('kharcha')) setDrawer({}); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-expense') setDrawer({}); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>
           <i className="bx bx-plus me-1" /> New expense
         </button></div>
       </div>

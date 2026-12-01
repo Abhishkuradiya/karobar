@@ -3,8 +3,22 @@ from functools import lru_cache
 from pathlib import Path
 from tempfile import NamedTemporaryFile
 
+import av
 from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from faster_whisper import WhisperModel
+import faster_whisper.audio as faster_whisper_audio
+
+# PyAV 19 removed the ``metadata_errors`` keyword that faster-whisper still
+# passes while opening browser-recorded WebM files. Keep the service compatible
+# with the installed PyAV version without changing the external API.
+_av_open = av.open
+
+
+def _compatible_av_open(input_file, *args, metadata_errors=None, **kwargs):
+    return _av_open(input_file, *args, **kwargs)
+
+
+faster_whisper_audio.av.open = _compatible_av_open
 
 app = FastAPI(title="Karobar Faster Whisper Service")
 

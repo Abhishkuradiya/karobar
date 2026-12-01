@@ -6,6 +6,7 @@ import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
 import { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 const paymentLabels = {
@@ -114,6 +115,34 @@ export default function PurchasesPage() {
     }
   };
 
+  const handleVoiceCommand = async (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-purchases') {
+      navigate('/purchases');
+      return;
+    }
+    if (intent.type === 'new-purchase') {
+      navigate('/purchases/new');
+      return;
+    }
+    if (intent.type !== 'edit-purchase') return;
+    if (!intent.reference) {
+      setError('Please say the purchase number, for example “edit purchase PUR0001”.');
+      return;
+    }
+    try {
+      const response = await api.get('/purchases', { params: { search: intent.reference, per_page: 50 } });
+      const match = response.data.data?.find((purchase) => String(purchase.purchase_number).toUpperCase() === intent.reference);
+      if (!match) {
+        setError(`Purchase ${intent.reference} was not found in this business.`);
+        return;
+      }
+      navigate(`/purchases/${match.id}/edit`);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, 'Could not find that purchase.'));
+    }
+  };
+
   return (
     <section className="page-stack">
       <div className="page-heading">
@@ -122,7 +151,7 @@ export default function PurchasesPage() {
           <h1>Purchases</h1>
           <p>Record supplier bills and keep GST, payments and payables in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('purchase') || command.includes('kharid')) navigate('/purchases/new'); }} /><Link className="btn btn-primary" to="/purchases/new"><i className="bx bx-plus me-1" /> New purchase</Link></div>
+        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><Link className="btn btn-primary" to="/purchases/new"><i className="bx bx-plus me-1" /> New purchase</Link></div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />

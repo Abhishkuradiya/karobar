@@ -2,6 +2,7 @@
 import { useAuth } from '../context/useAuth';
 import api from '../api/axios';
 import { transcribeAudio } from '../api/voice';
+import { monitorSpeechEnd } from '../utils/voiceSilence';
 import { useFeedback } from '../context/FeedbackContext';
 import { getErrorMessage } from '../utils/format';
 import MessageBanner from '../components/MessageBanner';
@@ -127,6 +128,8 @@ export default function AiAccountantPage() {
   const fileRef = useRef(null);
   const recognitionRef = useRef(null);
   const recorderRef = useRef(null);
+  const recordingTimerRef = useRef(null);
+  const silenceMonitorRef = useRef(null);
 
   useEffect(() => {
     setMessages([]); setPending(null); setConversationId(null); setError('');
@@ -134,7 +137,7 @@ export default function AiAccountantPage() {
     setSettingsError('');
     Promise.all([api.get('/ai-accountant/settings'), api.get('/ai-accountant/conversations'), api.get('/customers', { params: { per_page: 50 } }), api.get('/suppliers', { params: { per_page: 50 } }), api.get('/inventory/products', { params: { per_page: 50 } }), api.get('/inventory/categories'), api.get('/banking/accounts')]).then(([settingsResponse, conversationsResponse, customersResponse, suppliersResponse, productsResponse, categoriesResponse, banksResponse]) => { setSettings(settingsResponse.data); setConversations(conversationsResponse.data.data || []); setLookups({ customers: customersResponse.data.data || [], suppliers: suppliersResponse.data.data || [], products: productsResponse.data.data || [], categories: categoriesResponse.data.data || [], bankAccounts: banksResponse.data.data || [] }); }).catch((requestError) => setSettingsError(getErrorMessage(requestError, 'Could not load the AI Accountant. Please try again.'))).finally(() => setSettingsLoading(false));
   }, [activeBusiness?.id]);
-  useEffect(() => () => { recognitionRef.current?.stop(); recorderRef.current?.stop(); }, []);
+  useEffect(() => () => { window.clearTimeout(recordingTimerRef.current); silenceMonitorRef.current?.(); recognitionRef.current?.stop(); recorderRef.current?.stop(); }, []);
   useEffect(() => {
     const query = pending?.type === 'sale' ? String(pending.payload?.customer_name || '').trim() : '';
     if (!query) { setCustomerMatches([]); return undefined; }
@@ -175,7 +178,7 @@ export default function AiAccountantPage() {
   const handleCustomerAdded = (customer) => { setLookups((current) => ({ ...current, customers: [...current.customers.filter((item) => item.id !== customer.id), customer].sort((a, b) => a.name.localeCompare(b.name)) })); setPending((current) => current ? { ...current, payload: { ...current.payload, customer_id: customer.id, customer_name: customer.name } } : current); };
 
   const toggleMic = () => {
-    if (listening) { recognitionRef.current?.stop(); recorderRef.current?.stop(); return; }
+    if (listening) { window.clearTimeout(recordingTimerRef.current); silenceMonitorRef.current?.(); recognitionRef.current?.stop(); recorderRef.current?.stop(); return; }
     const browserFallback = () => {
       const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
       if (!SpeechRecognition) { setError('Voice input is not available in this browser. You can still type your message.'); return; }
@@ -193,11 +196,20 @@ export default function AiAccountantPage() {
       recorder.onstart = () => setListening(true);
       recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
       recorder.onstop = async () => {
+        window.clearTimeout(recordingTimerRef.current);
+        silenceMonitorRef.current?.();
         stream.getTracks().forEach((track) => track.stop()); setListening(false);
-        try { const result = await transcribeAudio(new Blob(chunks, { type: recorder.mimeType }), activeBusiness?.language === 'hi' ? 'hi' : 'en'); setInput(result.text || ''); }
-        catch { browserFallback(); }
+        try { const result = await transcribeAudio(new Blob(chunks, { type: recorder.mimeType }), activeBusiness?.language === 'hi' ? 'hi' : 'en'); if (result.text?.trim()) setInput(result.text.trim()); else setError('No speech was detected. Please try again.'); }
+        catch { setError('Voice transcription failed. Please try again or type your message.'); }
       };
       recorder.start();
+      silenceMonitorRef.current = monitorSpeechEnd(stream, () => { if (recorder.state === 'recording') recorder.stop(); });
+      recordingTimerRef.current = window.setTimeout(() => {
+        if (recorder.state === 'recording') {
+          setError('Processing your voice input…');
+          recorder.stop();
+        }
+      }, 10000);
     }).catch(() => browserFallback());
   };
 

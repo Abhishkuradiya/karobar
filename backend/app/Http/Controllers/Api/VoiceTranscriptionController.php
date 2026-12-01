@@ -1,11 +1,11 @@
 <?php
 
-namespace AppHttpControllersApi;
+namespace App\Http\Controllers\Api;
 
-use AppHttpControllersController;
-use IlluminateHttpJsonResponse;
-use IlluminateHttpRequest;
-use IlluminateSupportFacadesHttp;
+use App\Http\Controllers\Controller;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
 
 class VoiceTranscriptionController extends Controller
 {

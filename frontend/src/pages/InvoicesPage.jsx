@@ -6,12 +6,15 @@ import './inventory-banking-invoices.css';
 import { useFeedback } from '../context/FeedbackContext';
 import PaginationControls from '../components/PaginationControls';
 import { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { useNavigate } from 'react-router-dom';
+import { getVoiceIntent } from '../utils/voiceCommands';
 
 const today = () => new Date().toISOString().slice(0, 10);
 const emptyFilters = { search: '', from: '', to: '', status: 'all' };
 
 export default function InvoicesPage() {
   const { confirm } = useFeedback();
+  const navigate = useNavigate();
   const [tab, setTab] = useState('invoices');
   const [filters, setFilters] = useState(emptyFilters);
   const [invoices, setInvoices] = useState([]);
@@ -225,6 +228,34 @@ export default function InvoicesPage() {
     setPage(1);
     setFilters((current) => ({ ...current, [event.target.name]: event.target.value }));
   };
+
+  const handleVoiceCommand = async (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-invoices') {
+      setTab('invoices');
+      setPage(1);
+      return;
+    }
+    if (intent.type === 'credit-note') return startReturnNote('credit');
+    if (intent.type === 'debit-note') return startReturnNote('debit');
+    if (intent.type !== 'edit-invoice') return;
+    if (!intent.reference) {
+      setError('Please say the invoice number, for example “edit invoice INV0027”.');
+      return;
+    }
+    setError('');
+    try {
+      const response = await api.get('/sales', { params: { search: intent.reference, per_page: 50 } });
+      const sale = response.data.data?.find((item) => String(item.invoice_number).toUpperCase() === intent.reference);
+      if (!sale) {
+        setError(`Invoice ${intent.reference} was not found in this business.`);
+        return;
+      }
+      navigate(`/sales/${sale.id}/edit`);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, 'Could not find that invoice.'));
+    }
+  };
   const settlementOptions = [
     { value: 'cash', label: 'Cash' }, { value: 'upi', label: 'UPI' }, { value: 'card', label: 'Card' },
     { value: 'bank', label: 'Bank transfer' }, { value: 'credit', label: 'Adjust outstanding balance' },
@@ -232,7 +263,7 @@ export default function InvoicesPage() {
 
   return (
     <section className="page-stack">
-      <div className="page-heading"><div><span className="eyebrow">CUSTOMER INVOICES & RETURNS</span><h1>Invoices</h1><p>Review issued invoices and keep credit and debit notes linked to the original transaction.</p></div><div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('credit note') || command.includes('sales return')) startReturnNote('credit'); else if (command.includes('debit note') || command.includes('purchase return')) startReturnNote('debit'); }} /><div className="d-flex gap-2"><button type="button" className="btn btn-outline-primary" disabled={saving} onClick={() => startReturnNote('debit')}><i className="bx bx-minus-circle me-1" /> Debit note</button><button type="button" className="btn btn-primary" disabled={saving} onClick={() => startReturnNote('credit')}><i className="bx bx-undo me-1" /> Credit note</button></div></div></div>
+      <div className="page-heading"><div><span className="eyebrow">CUSTOMER INVOICES & RETURNS</span><h1>Invoices</h1><p>Review issued invoices and keep credit and debit notes linked to the original transaction.</p></div><div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><div className="d-flex gap-2"><button type="button" className="btn btn-outline-primary" disabled={saving} onClick={() => startReturnNote('debit')}><i className="bx bx-minus-circle me-1" /> Debit note</button><button type="button" className="btn btn-primary" disabled={saving} onClick={() => startReturnNote('credit')}><i className="bx bx-undo me-1" /> Credit note</button></div></div></div>
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
       <MessageBanner message={error} type="error" onDismiss={() => setError('')} />
       <div className="finance-tabs" role="tablist" aria-label="Invoice records">

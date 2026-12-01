@@ -5,6 +5,7 @@ import MessageBanner from '../components/MessageBanner';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
 import { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 
 const paymentLabels = {
   cash: 'Cash',
@@ -109,6 +110,34 @@ export default function SalesPage() {
     }
   };
 
+  const handleVoiceCommand = async (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-sales') {
+      navigate('/sales');
+      return;
+    }
+    if (intent.type === 'new-sale') {
+      navigate('/sales/new');
+      return;
+    }
+    if (intent.type !== 'edit-invoice') return;
+    if (!intent.reference) {
+      setError('Please say the invoice number, for example “edit invoice INV0027”.');
+      return;
+    }
+    try {
+      const response = await api.get('/sales', { params: { search: intent.reference, per_page: 50 } });
+      const match = response.data.data?.find((sale) => String(sale.invoice_number).toUpperCase() === intent.reference);
+      if (!match) {
+        setError(`Invoice ${intent.reference} was not found in this business.`);
+        return;
+      }
+      navigate(`/sales/${match.id}/edit`);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, 'Could not find that invoice.'));
+    }
+  };
+
   return (
     <section className="page-stack">
       <div className="page-heading">
@@ -117,7 +146,7 @@ export default function SalesPage() {
           <h1>Sales</h1>
           <p>Record sales and keep receipts, GST and customer balances in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('sale') || command.includes('bikri')) navigate('/sales/new'); }} /><Link className="btn btn-primary" to="/sales/new"><i className="bx bx-plus me-1" /> New sale</Link></div>
+        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><Link className="btn btn-primary" to="/sales/new"><i className="bx bx-plus me-1" /> New sale</Link></div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />

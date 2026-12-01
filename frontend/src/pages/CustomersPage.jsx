@@ -4,6 +4,7 @@ import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
 import { VoiceCommandButton } from '../components/VoiceFormAssistant';
+import { getVoiceIntent } from '../utils/voiceCommands';
 import MessageBanner from '../components/MessageBanner';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
@@ -103,7 +104,7 @@ export default function CustomersPage() {
           <h1>Customers</h1>
           <p>Manage customer details, credit terms and outstanding balances.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const command = text.toLowerCase(); if (command.includes('customer') || command.includes('grahak')) setDrawer({ customer: null }); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ customer: null })}>
+        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-customer') setDrawer({ customer: null }); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ customer: null })}>
           <i className="bx bx-plus me-1" /> Add customer
         </button></div>
       </div>
