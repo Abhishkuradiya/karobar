@@ -112,6 +112,18 @@ export default function InventoryPage({ initialTab = 'products' }) {
     setError('');
   };
 
+  const handleVoiceCommand = (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-inventory') { setTab('products'); return; }
+    if (intent.type === 'new-product') { openNewProduct(); return; }
+    if (intent.type === 'edit-product') {
+      const reference = intent.reference.toLowerCase();
+      const match = products.find((product) => product.name.toLowerCase().includes(reference) || product.sku?.toLowerCase() === reference);
+      if (match) openEditProduct(match);
+      else setError(`Product “${intent.reference}” was not found on this page.`);
+    }
+  };
+
   const saveProduct = async (event) => {
     event.preventDefault();
     setSaving(true);
@@ -211,7 +223,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
           <h1>Inventory</h1>
           <p>Keep product details, on-hand quantities and reorder needs up to date.</p>
         </div>
-        {tab === 'products' && <div className="page-actions"><VoiceCommandButton onCommand={(text) => { const intent = getVoiceIntent(text); if (intent.type === 'new-product') openNewProduct(); else if (intent.type === 'view-inventory') setTab('products'); }} /><button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button></div>}
+        {tab === 'products' && <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button></div>}
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />

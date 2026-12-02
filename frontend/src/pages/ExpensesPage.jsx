@@ -151,6 +151,17 @@ export default function ExpensesPage() {
     }
   };
 
+  const handleVoiceCommand = (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-expenses') { navigate('/expenses'); return; }
+    if (intent.type === 'new-expense') { setDrawer({}); return; }
+    if (intent.type === 'edit-expense') {
+      const match = expenses.find((expense) => expense.expense_number?.toLowerCase().includes(intent.reference));
+      if (match) setDrawer({ expense: match });
+      else setError(`Expense “${intent.reference}” was not found on this page.`);
+    }
+  };
+
   return (
     <section className="page-stack">
       <div className="page-heading">
@@ -159,7 +170,7 @@ export default function ExpensesPage() {
           <h1>Expenses</h1>
           <p>Record operating costs and keep GST, payments and payables in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-expense') setDrawer({}); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>
+        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>
           <i className="bx bx-plus me-1" /> New expense
         </button></div>
       </div>

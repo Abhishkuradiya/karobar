@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import CustomerFormDrawer from '../components/CustomerFormDrawer';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
@@ -11,6 +12,7 @@ const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 
 export default function CustomersPage() {
   const { confirm } = useFeedback();
+  const navigate = useNavigate();
   const [customers, setCustomers] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, outstanding: 0 });
@@ -96,6 +98,17 @@ export default function CustomersPage() {
     }
   };
 
+  const handleVoiceCommand = (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-customers') { navigate('/customers'); return; }
+    if (intent.type === 'new-customer') { setDrawer({ customer: null }); return; }
+    if (intent.type === 'edit-customer') {
+      const match = customers.find((customer) => customer.name.toLowerCase().includes(intent.reference));
+      if (match) setDrawer({ customer: match });
+      else setError(`Customer “${intent.reference}” was not found on this page.`);
+    }
+  };
+
   return (
     <section className="page-stack">
       <div className="page-heading">
@@ -104,7 +117,7 @@ export default function CustomersPage() {
           <h1>Customers</h1>
           <p>Manage customer details, credit terms and outstanding balances.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-customer') setDrawer({ customer: null }); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ customer: null })}>
+        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ customer: null })}>
           <i className="bx bx-plus me-1" /> Add customer
         </button></div>
       </div>

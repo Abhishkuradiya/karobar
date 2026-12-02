@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import SupplierFormDrawer from '../components/SupplierFormDrawer';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
@@ -17,6 +18,7 @@ const msmeLabels = {
 
 export default function SuppliersPage() {
   const { confirm } = useFeedback();
+  const navigate = useNavigate();
   const [suppliers, setSuppliers] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, outstanding: 0 });
@@ -100,6 +102,17 @@ export default function SuppliersPage() {
     }
   };
 
+  const handleVoiceCommand = (transcript) => {
+    const intent = getVoiceIntent(transcript);
+    if (intent.type === 'view-suppliers') { navigate('/suppliers'); return; }
+    if (intent.type === 'new-supplier') { setDrawer({ supplier: null }); return; }
+    if (intent.type === 'edit-supplier') {
+      const match = suppliers.find((supplier) => supplier.name.toLowerCase().includes(intent.reference));
+      if (match) setDrawer({ supplier: match });
+      else setError(`Supplier “${intent.reference}” was not found on this page.`);
+    }
+  };
+
   return (
     <section className="page-stack">
       <div className="page-heading">
@@ -108,7 +121,7 @@ export default function SuppliersPage() {
           <h1>Suppliers</h1>
           <p>Manage supplier details, payment terms and balances due.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-supplier') setDrawer({ supplier: null }); }} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ supplier: null })}>
+        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ supplier: null })}>
           <i className="bx bx-plus me-1" /> Add supplier
         </button></div>
       </div>
