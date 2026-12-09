@@ -4,8 +4,10 @@ import api from '../api/axios';
 import MessageBanner from '../components/MessageBanner';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { matchesVoiceReference } from '../utils/voiceReferences';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const paymentLabels = {
   cash: 'Cash',
@@ -24,7 +26,7 @@ export default function SalesPage() {
   const [sales, setSales] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, total: 0, outstanding: 0 });
-  const [filters, setFilters] = useState({ searchInput: '', search: '', from: '', to: '' });
+  const [filters, setFilters] = useState({ searchInput: '', search: '', from: '', to: '', payment_method: '' });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -38,12 +40,13 @@ export default function SalesPage() {
   const fetchSales = useCallback(() => api.get('/sales', {
     params: {
       search: filters.search || undefined,
+      payment_method: filters.payment_method || undefined,
       from: filters.from || undefined,
       to: filters.to || undefined,
       page,
       per_page: 15,
     },
-  }), [filters.from, filters.search, filters.to, page]);
+  }), [filters.from, filters.payment_method, filters.search, filters.to, page]);
 
   const applySalesResponse = (response) => {
     setSales(response.data.data);
@@ -110,24 +113,41 @@ export default function SalesPage() {
     }
   };
 
-  const handleVoiceCommand = async (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-sales') {
+  const handleVoiceCommand = async (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent, ['payment_method']);
+      if (!command) {
+        setError('I could not match that request to the sales register search fields.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setFilters((current) => ({
+        ...current,
+        searchInput: command.search,
+        search: command.search,
+        payment_method: command.filters.payment_method || '',
+        ...(command.clear ? { from: '', to: '' } : {}),
+      }));
+      return;
+    }
+    if (intent.intent === 'view-sales') {
       navigate('/sales');
       return;
     }
-    if (intent.type === 'new-sale') {
+    if (intent.intent === 'new-sale') {
       navigate('/sales/new');
       return;
     }
-    if (intent.type !== 'edit-invoice') return;
+    if (!['edit-sale', 'edit-invoice'].includes(intent.intent)) return;
     if (!intent.reference) {
       setError('Please say the invoice number, for example “edit invoice INV0027”.');
       return;
     }
     try {
-      const response = await api.get('/sales', { params: { search: intent.reference, per_page: 50 } });
-      const match = response.data.data?.find((sale) => String(sale.invoice_number).toUpperCase() === intent.reference);
+      const response = await api.get('/invoices', { params: { search: intent.reference, status: 'all', per_page: 50 } });
+      const match = response.data.data?.find((sale) => matchesVoiceReference(sale.invoice_number, intent.reference));
       if (!match) {
         setError(`Invoice ${intent.reference} was not found in this business.`);
         return;
@@ -137,6 +157,7 @@ export default function SalesPage() {
       setError(getErrorMessage(requestError, 'Could not find that invoice.'));
     }
   };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.sales);
 
   return (
     <section className="page-stack">
@@ -146,7 +167,7 @@ export default function SalesPage() {
           <h1>Sales</h1>
           <p>Record sales and keep receipts, GST and customer balances in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><Link className="btn btn-primary" to="/sales/new"><i className="bx bx-plus me-1" /> New sale</Link></div>
+        <div className="page-actions"><Link className="btn btn-primary" to="/sales/new"><i className="bx bx-plus me-1" /> New sale</Link></div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
@@ -182,6 +203,13 @@ export default function SalesPage() {
               <span>To</span>
               <input aria-label="To date" type="date" name="to" value={filters.to} onChange={updateFilter} />
             </label>
+            <label className="compact-field">
+              <span>Payment</span>
+              <select aria-label="Filter sales by payment mode" name="payment_method" value={filters.payment_method} onChange={updateFilter}>
+                <option value="">All modes</option>
+                {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </label>
             <label className="search-box">
               <i className="bx bx-search" />
               <input aria-label="Search sales" name="searchInput" value={filters.searchInput} onChange={updateFilter} placeholder="Invoice, customer, item" />
@@ -195,9 +223,9 @@ export default function SalesPage() {
         ) : sales.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state-icon"><i className="bx bx-file" /></span>
-            <h3>{filters.search || filters.from || filters.to ? 'No sales match these filters' : 'No sales yet'}</h3>
+            <h3>{filters.search || filters.from || filters.to || filters.payment_method ? 'No sales match these filters' : 'No sales yet'}</h3>
             <p>Record cash, UPI or credit sales. GST and the books update automatically.</p>
-            {!filters.search && !filters.from && !filters.to && <Link className="btn btn-primary" to="/sales/new">Record your first sale</Link>}
+            {!filters.search && !filters.from && !filters.to && !filters.payment_method && <Link className="btn btn-primary" to="/sales/new">Record your first sale</Link>}
           </div>
         ) : (
           <>

@@ -91,6 +91,22 @@ class ExpenseApiTest extends TestCase
         $this->assertEquals(210, (float) $this->getJson('/api/dashboard/summary')->json('supplier_payables'));
     }
 
+    public function test_expense_list_can_filter_by_payment_method(): void
+    {
+        $this->authenticatedUser();
+        $this->postJson('/api/expenses', $this->expensePayload(['payment_method' => 'cash']))->assertCreated();
+        $this->postJson('/api/expenses', $this->expensePayload(['payment_method' => 'upi']))->assertCreated();
+
+        $this->getJson('/api/expenses?payment_method=cash')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.payment_method', 'cash');
+
+        $this->getJson('/api/expenses?payment_method=invalid')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+    }
+
     public function test_editing_and_deleting_expense_reverse_journal_entries(): void
     {
         $this->authenticatedUser();

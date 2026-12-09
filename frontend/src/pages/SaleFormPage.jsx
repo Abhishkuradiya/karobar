@@ -94,6 +94,7 @@ export default function SaleFormPage() {
   const [products, setProducts] = useState([]);
   const [bankAccounts, setBankAccounts] = useState([]);
   const [loading, setLoading] = useState(editing);
+  const [recordNumber, setRecordNumber] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -114,7 +115,10 @@ export default function SaleFormPage() {
         setCustomers(customerResponse.data.data);
         setProducts(productResponse.data.data);
         setBankAccounts(bankResponse.data.data);
-        if (saleResponse) setForm(toFormSale(saleResponse.data));
+        if (saleResponse) {
+          setRecordNumber(saleResponse.data.invoice_number || '');
+          setForm(toFormSale(saleResponse.data));
+        }
       } catch (requestError) {
         if (active) setError(getErrorMessage(requestError, 'Could not load sale details.'));
       } finally {
@@ -229,6 +233,7 @@ export default function SaleFormPage() {
           <span className="eyebrow">{editing ? 'UPDATE TRANSACTION' : 'REVENUE ENTRY'}</span>
           <h1>{editing ? 'Edit sale' : 'New sale'}</h1>
           <p>Enter the sale once. Amounts and accounting entries are calculated automatically.</p>
+          {editing && recordNumber && <div className="record-reference" aria-label="Invoice number"><span>Invoice number</span><strong>{recordNumber}</strong></div>}
         </div>
       </div>
 
@@ -255,12 +260,13 @@ export default function SaleFormPage() {
 
             <div className="field-label payment-field">
               <span>Payment</span>
-              <div className="payment-options" role="group" aria-label="Payment method">
+              <div className="payment-options" role="group" aria-label="Payment method" data-voice-field="payment_method">
                 {paymentMethods.map((method) => (
                   <button
                     type="button"
                     key={method.value}
                     className={`payment-option${form.payment_method === method.value ? ' is-selected' : ''}`}
+                    data-voice-value={method.value}
                     aria-pressed={form.payment_method === method.value}
                     onClick={() => setForm((current) => ({ ...current, payment_method: method.value }))}
                   >

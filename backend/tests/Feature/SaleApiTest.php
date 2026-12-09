@@ -133,6 +133,28 @@ class SaleApiTest extends TestCase
         ]))->assertUnprocessable()->assertJsonValidationErrors('customer_id');
     }
 
+    public function test_sales_and_invoice_lists_can_filter_by_payment_method(): void
+    {
+        $this->authenticatedUser();
+        $this->postJson('/api/sales', $this->salePayload(['payment_method' => 'cash']))->assertCreated();
+        $this->postJson('/api/sales', $this->salePayload(['payment_method' => 'upi']))->assertCreated();
+
+        $this->getJson('/api/sales?payment_method=cash')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.payment_method', 'cash');
+
+        $this->getJson('/api/invoices?payment_method=cash&status=paid')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.payment_method', 'cash')
+            ->assertJsonPath('data.0.status', 'paid');
+
+        $this->getJson('/api/sales?payment_method=unknown')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+    }
+
     public function test_updating_and_voiding_sales_reverse_the_previous_journal_entries(): void
     {
         $this->authenticatedUser();

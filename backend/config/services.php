@@ -35,9 +35,4 @@ return [
         ],
     ],
 
-    'faster_whisper' => [
-        'url' => env('FASTER_WHISPER_URL'),
-        'token' => env('FASTER_WHISPER_TOKEN'),
-    ],
-
 ];

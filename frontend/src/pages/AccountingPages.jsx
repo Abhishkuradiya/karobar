@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import './inventory-banking-invoices.css';
@@ -7,8 +7,9 @@ import './accounting-pages.css';
 import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
-import VoiceFormAssistant, { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const currentMonth = () => {
   const date = new Date();
@@ -246,10 +247,23 @@ export function ActivityPage() {
   }, [filters, page, search]);
 
   const updateSearch = (value) => {
+    setLoading(true);
+    setError('');
     setSearchInput(value);
     setPage(1);
     setSearch(value.trim());
   };
+  const handleVoiceCommand = (intent) => {
+    if (intent.intent !== 'search-current-page') return;
+    const command = readVoiceSearchCommand(intent);
+    if (!command) {
+      setError('I could not match that request to the activity search fields.');
+      return;
+    }
+    updateSearch(command.search);
+    if (command.clear) setFilters({ from: '', to: '' });
+  };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.activity);
 
   return (
     <section className="page-stack">
@@ -257,7 +271,7 @@ export function ActivityPage() {
       <PageAlerts error={error} />
       <section className="data-card">
         <div className="data-card-toolbar accounting-activity-toolbar"><div><h2>Recent activity</h2><span className="muted-copy">{meta.total} event(s) in the selected range.</span></div>
-          <div className="accounting-date-filters"><form className="search-form" onSubmit={applySearch}><i className="bx bx-search" /><input aria-label="Search activity" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search activity" /><button type="submit" className="btn btn-outline-secondary btn-sm">Search</button></form><label className="compact-field"><span>From</span><input type="date" aria-label="Activity start date" value={filters.from} onChange={(event) => { setPage(1); updateFilters('from', event.target.value); }} /></label><label className="compact-field"><span>To</span><input type="date" aria-label="Activity end date" value={filters.to} onChange={(event) => { setPage(1); updateFilters('to', event.target.value); }} /></label></div>
+          <div className="accounting-date-filters"><form className="search-form" onSubmit={(event) => { event.preventDefault(); updateSearch(searchInput); }}><i className="bx bx-search" /><input aria-label="Search activity" value={searchInput} onChange={(event) => setSearchInput(event.target.value)} placeholder="Search activity" /><button type="submit" className="btn btn-outline-secondary btn-sm">Search</button></form><label className="compact-field"><span>From</span><input type="date" aria-label="Activity start date" value={filters.from} onChange={(event) => { setPage(1); updateFilters('from', event.target.value); }} /></label><label className="compact-field"><span>To</span><input type="date" aria-label="Activity end date" value={filters.to} onChange={(event) => { setPage(1); updateFilters('to', event.target.value); }} /></label></div>
         </div>
         {loading ? <div className="loading-state">Loading activity…</div> : items.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><i className="bx bx-time-five" /></span><h3>No activity in this period</h3><p>Posted sales, purchases, expenses and journal entries will appear here.</p></div> : <div className="accounting-activity-list">{items.map((item) => <article className="accounting-activity-item" key={item.id}><span className={`accounting-activity-icon${item.is_reversal ? ' is-reversal' : ''}`}><i className={`bx ${item.is_reversal ? 'bx-undo' : 'bx-check'}`} /></span><div className="accounting-activity-copy"><strong>{item.title}</strong><span>{item.description}</span><small>{formatDate(item.entry_date)} · {item.user || 'Business user'} · {item.source_type.replaceAll('_', ' ')}</small></div><strong className="accounting-activity-amount">{formatMoney(item.amount)}</strong></article>)}</div>}
       <PaginationControls page={page} meta={meta} onChange={(nextPage) => { setLoading(true); setPage(nextPage); }} />
@@ -301,6 +315,7 @@ export function MonthEndClosePage() {
 }
 
 export function JournalPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const [filters, setFilters] = useState({ from: '', to: '', account_code: '' });
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
@@ -320,12 +335,26 @@ export function JournalPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
-  const journalFormRef = useRef(null);
+  useEffect(() => {
+    if (searchParams.get('voice') !== 'new') return;
+    setError('');
+    setModalOpen(true);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   const updateFilters = (key, value) => {
     setLoading(true);
     setError('');
     setPage(1);
     setFilters((current) => ({ ...current, [key]: value }));
+  };
+
+  const updateSearch = (value) => {
+    setLoading(true);
+    setError('');
+    setSearchInput(value);
+    setPage(1);
+    setSearch(value.trim());
   };
 
   const journalParams = { from: filters.from || undefined, to: filters.to || undefined, account_code: filters.account_code || undefined, search: search || undefined, page, per_page: 25 };
@@ -359,7 +388,17 @@ export function JournalPage() {
     return () => { active = false; };
   }, [filters, search, page]);
 
-  const applySearch = (event) => { event.preventDefault(); setPage(1); setSearch(searchInput.trim()); };
+  const handleVoiceCommand = (intent) => {
+    if (intent.intent !== 'search-current-page') return;
+    const command = readVoiceSearchCommand(intent);
+    if (!command) {
+      setError('I could not match that request to the journal search fields.');
+      return;
+    }
+    updateSearch(command.search);
+    if (command.clear) setFilters({ from: '', to: '', account_code: '' });
+  };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.journal);
 
   const debitTotal = useMemo(() => lines.reduce((total, line) => total + (Number(line.debit) || 0), 0), [lines]);
   const creditTotal = useMemo(() => lines.reduce((total, line) => total + (Number(line.credit) || 0), 0), [lines]);
@@ -393,7 +432,7 @@ export function JournalPage() {
   return (
     <section className="page-stack">
       <PageHeading eyebrow="ACCOUNTING LEDGER" title="Journal" description="Review posted entries and create balanced manual adjustments.">
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-journal') { setError(''); setModalOpen(true); } }} /><button type="button" className="btn btn-primary" onClick={() => { setError(''); setModalOpen(true); }}><i className="bx bx-plus me-1" /> New adjustment</button></div>
+        <div className="page-actions"><button type="button" className="btn btn-primary" onClick={() => { setError(''); setModalOpen(true); }}><i className="bx bx-plus me-1" /> New adjustment</button></div>
       </PageHeading>
       <PageAlerts error={error} notice={notice} onDismiss={() => setNotice('')} />
       <div className="summary-grid summary-grid-two"><SummaryCard icon="bx-notepad" label="Entries in view" value={summary.count} /><SummaryCard icon="bx-transfer-alt" label="Debits / credits" value={`${formatMoney(summary.debits)} / ${formatMoney(summary.credits)}`} tone="green" /></div>
@@ -409,6 +448,7 @@ export function JournalPage() {
 
 export function ChartOfAccountsPage() {
   const { confirm } = useFeedback();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [accounts, setAccounts] = useState([]);
   const [search, setSearch] = useState('');
   const [type, setType] = useState('');
@@ -422,6 +462,15 @@ export function ChartOfAccountsPage() {
   const [notice, setNotice] = useState('');
 
   useEffect(() => {
+    if (searchParams.get('voice') !== 'new') return;
+    setEditingAccount(null);
+    setForm({ display_code: '', name: '', account_type: 'assets', group_name: '' });
+    setError('');
+    setModalOpen(true);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
+
+  useEffect(() => {
     let active = true;
     api.get('/chart-of-accounts')
       .then((response) => { if (active) setAccounts(flattenAccounts(response.data.data)); })
@@ -432,6 +481,19 @@ export function ChartOfAccountsPage() {
 
   const visibleAccounts = accounts.filter((account) => (!type || account.account_type === type)
     && (!search || `${account.display_code} ${account.name} ${account.group_name}`.toLowerCase().includes(search.toLowerCase())));
+  const handleVoiceCommand = (intent) => {
+    if (intent.intent !== 'search-current-page') return;
+    const command = readVoiceSearchCommand(intent, ['account_type']);
+    if (!command) {
+      setError('I could not match that request to account code, name, group, or type.');
+      return;
+    }
+    setError('');
+    setPage(1);
+    setSearch(command.search);
+    setType(command.filters.account_type || '');
+  };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.chartOfAccounts);
   const perPage = 15;
   const pageCount = Math.max(1, Math.ceil(visibleAccounts.length / perPage));
   const pagedAccounts = visibleAccounts.slice((page - 1) * perPage, page * perPage);

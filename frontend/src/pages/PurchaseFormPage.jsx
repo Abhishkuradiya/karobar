@@ -104,6 +104,7 @@ export default function PurchaseFormPage() {
   const [products, setProducts] = useState([]);
   const [bankAccounts, setBankAccounts] = useState([]);
   const [loading, setLoading] = useState(editing);
+  const [recordNumber, setRecordNumber] = useState('');
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -126,6 +127,7 @@ export default function PurchaseFormPage() {
         setProducts(productResponse.data.data);
         setBankAccounts(bankResponse.data.data);
         if (purchaseResponse) {
+          setRecordNumber(purchaseResponse.data.purchase_number || '');
           const purchaseForm = toFormPurchase(purchaseResponse.data);
           if (purchaseForm.supplier_id && !availableSuppliers.some((supplier) => String(supplier.id) === purchaseForm.supplier_id)) {
             purchaseForm.supplier_id = '';
@@ -259,6 +261,7 @@ export default function PurchaseFormPage() {
           <span className="eyebrow">{editing ? 'UPDATE TRANSACTION' : 'SUPPLIER BILL ENTRY'}</span>
           <h1>{editing ? 'Edit purchase' : 'New purchase'}</h1>
           <p>Record the supplier bill once. Amounts, input GST and payables update automatically.</p>
+          {editing && recordNumber && <div className="record-reference" aria-label="Purchase number"><span>Purchase number</span><strong>{recordNumber}</strong></div>}
         </div>
       </div>
 
@@ -285,12 +288,13 @@ export default function PurchaseFormPage() {
 
             <div className="field-label payment-field">
               <span>Paid by</span>
-              <div className="payment-options" role="group" aria-label="Payment method">
+              <div className="payment-options" role="group" aria-label="Payment method" data-voice-field="payment_method">
                 {paymentMethods.map((method) => (
                   <button
                     type="button"
                     key={method.value}
                     className={`payment-option${form.payment_method === method.value ? ' is-selected' : ''}`}
+                    data-voice-value={method.value}
                     aria-pressed={form.payment_method === method.value}
                     onClick={() => setForm((current) => ({ ...current, payment_method: method.value }))}
                   >

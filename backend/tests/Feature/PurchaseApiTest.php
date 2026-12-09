@@ -104,6 +104,22 @@ class PurchaseApiTest extends TestCase
         );
     }
 
+    public function test_purchase_list_can_filter_by_payment_method(): void
+    {
+        $this->authenticatedUser();
+        $this->postJson('/api/purchases', $this->purchasePayload(['payment_method' => 'cash']))->assertCreated();
+        $this->postJson('/api/purchases', $this->purchasePayload(['payment_method' => 'upi']))->assertCreated();
+
+        $this->getJson('/api/purchases?payment_method=cash')
+            ->assertOk()
+            ->assertJsonCount(1, 'data')
+            ->assertJsonPath('data.0.payment_method', 'cash');
+
+        $this->getJson('/api/purchases?payment_method=invalid')
+            ->assertUnprocessable()
+            ->assertJsonValidationErrors('payment_method');
+    }
+
     public function test_editing_and_voiding_purchases_reverse_the_original_journal_entries(): void
     {
         $this->authenticatedUser();

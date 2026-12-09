@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
 import './inventory-banking-invoices.css';
 
 const emptyAccount = () => ({ name: '', bank_name: '', account_number: '', ifsc: '', upi_id: '' });
 
 export default function BankingPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
   const { confirm } = useFeedback();
   const [accounts, setAccounts] = useState([]);
   const [accountId, setAccountId] = useState('');
@@ -26,6 +26,14 @@ export default function BankingPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+
+  useEffect(() => {
+    if (searchParams.get('voice') !== 'new') return;
+    setEditingAccount(null);
+    setAccountForm(emptyAccount());
+    setAccountModal(true);
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const activeAccount = useMemo(() => accounts.find((item) => String(item.id) === String(accountId)), [accounts, accountId]);
 
@@ -214,7 +222,7 @@ export default function BankingPage() {
     <section className="page-stack">
       <div className="page-heading">
         <div><span className="eyebrow">CASH & BANK RECONCILIATION</span><h1>Banking</h1><p>Import statements and match each bank transaction to your books.</p></div>
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'new-bank') { setEditingAccount(null); setAccountForm(emptyAccount()); setAccountModal(true); setError(''); } }} /><button className="btn btn-primary" type="button" onClick={() => { setEditingAccount(null); setAccountForm(emptyAccount()); setAccountModal(true); setError(''); }}><i className="bx bx-plus me-1" /> Add bank account</button></div>
+        <div className="page-actions"><button className="btn btn-primary" type="button" onClick={() => { setEditingAccount(null); setAccountForm(emptyAccount()); setAccountModal(true); setError(''); }}><i className="bx bx-plus me-1" /> Add bank account</button></div>
       </div>
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
       <MessageBanner message={error} type="error" onDismiss={() => setError('')} />

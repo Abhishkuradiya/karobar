@@ -1,18 +1,20 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import CustomerFormDrawer from '../components/CustomerFormDrawer';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
 import MessageBanner from '../components/MessageBanner';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 
 export default function CustomersPage() {
   const { confirm } = useFeedback();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [customers, setCustomers] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, outstanding: 0 });
@@ -23,6 +25,12 @@ export default function CustomersPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [drawer, setDrawer] = useState(null);
+
+  useEffect(() => {
+    if (searchParams.get('voice') !== 'new') return;
+    setDrawer({ customer: null });
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const fetchCustomers = useCallback(() => api.get('/customers', {
     params: { search: search || undefined, page, per_page: 15 },
@@ -98,16 +106,42 @@ export default function CustomersPage() {
     }
   };
 
-  const handleVoiceCommand = (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-customers') { navigate('/customers'); return; }
-    if (intent.type === 'new-customer') { setDrawer({ customer: null }); return; }
-    if (intent.type === 'edit-customer') {
-      const match = customers.find((customer) => customer.name.toLowerCase().includes(intent.reference));
-      if (match) setDrawer({ customer: match });
-      else setError(`Customer “${intent.reference}” was not found on this page.`);
+  const handleVoiceCommand = async (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent);
+      if (!command) {
+        setError('I could not match that request to customer name, mobile, email, or GSTIN.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setSearchInput(command.search);
+      setSearch(command.search);
+      return;
+    }
+    if (intent.intent === 'view-customers') { navigate('/customers'); return; }
+    if (intent.intent === 'new-customer') { setDrawer({ customer: null }); return; }
+    if (intent.intent === 'edit-customer') {
+      const reference = String(intent.reference || '').trim();
+      if (!reference) {
+        setError('Please say the customer name or mobile number to edit.');
+        return;
+      }
+      try {
+        const response = await api.get('/customers', { params: { search: reference, per_page: 50 } });
+        const normalizedReference = reference.toLowerCase();
+        const match = response.data.data?.find((customer) => customer.name.toLowerCase().includes(normalizedReference)
+          || String(customer.mobile || '').includes(reference)
+          || String(customer.gstin || '').toLowerCase().includes(normalizedReference));
+        if (match) setDrawer({ customer: match });
+        else setError(`Customer “${reference}” was not found in this business.`);
+      } catch (requestError) {
+        setError(getErrorMessage(requestError, 'Could not find that customer.'));
+      }
     }
   };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.customers);
 
   return (
     <section className="page-stack">
@@ -117,7 +151,7 @@ export default function CustomersPage() {
           <h1>Customers</h1>
           <p>Manage customer details, credit terms and outstanding balances.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ customer: null })}>
+        <div className="page-actions"><button type="button" className="btn btn-primary" onClick={() => setDrawer({ customer: null })}>
           <i className="bx bx-plus me-1" /> Add customer
         </button></div>
       </div>

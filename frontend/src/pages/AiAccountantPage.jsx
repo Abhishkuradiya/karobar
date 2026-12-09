@@ -1,8 +1,10 @@
 ﻿import { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
 import api from '../api/axios';
-import { transcribeAudio } from '../api/voice';
-import { monitorSpeechEnd } from '../utils/voiceSilence';
+import { resolveVoiceCommand } from '../api/voiceCommand';
+import { createBrowserSpeechRecognition } from '../utils/browserSpeechRecognition';
+import { voiceCommandRoutes } from '../utils/voiceCommandRoutes';
 import { useFeedback } from '../context/FeedbackContext';
 import { getErrorMessage } from '../utils/format';
 import MessageBanner from '../components/MessageBanner';
@@ -15,6 +17,9 @@ const prompts = [
   'Aaj ki sale kitni hui?', 'Is mahine ka profit kitna hai?', 'Show my balance sheet',
 ];
 const expenseCategories = ['rent', 'electricity', 'salary', 'fuel', 'transport', 'internet', 'office_expenses', 'repairs', 'advertising', 'travel', 'bank_charges', 'miscellaneous', 'insurance', 'telephone', 'maintenance', 'professional_fees', 'packaging', 'taxes_licenses', 'other'];
+const navigationRequestPattern = /\b(?:open|navigate|go(?:\s+to)?|take me to|page|form|screen|module|section|kholo|khol(?:\s+do|\s+na)?)\b|(?:खोल|दिखाओ|दिखाना|दिखा|जाओ|पेज|फॉर्म|स्क्रीन|मॉड्यूल|सेक्शन)/iu;
+const navigationTargetPattern = /\b(?:page|form|screen|module|section)\b|(?:पेज|फॉर्म|स्क्रीन|मॉड्यूल|सेक्शन)/iu;
+const transactionRequestPattern = /\b(?:bech[a-z]*|sold|sell[a-z]*|kharid[a-z]*|purchase|bought|buy[a-z]*|expense|kharcha)\b|(?:बेच|खरीद|खर्च)\p{L}*/iu;
 
 function validateProposal(action) {
   const payload = action?.payload || {};
@@ -26,11 +31,20 @@ function validateProposal(action) {
     if (Number(payload.opening_quantity || 0) > 0 && Number(payload.opening_unit_cost || 0) < 0) return 'Enter a valid opening unit cost.';
     return '';
   }
+  if (action.type === 'customer' || action.type === 'supplier') {
+    if (!String(payload.name || '').trim()) return `${action.type === 'customer' ? 'Customer' : 'Supplier'} name is required.`;
+    if (payload.mobile && !/^\d{10}$/.test(String(payload.mobile))) return 'Enter a valid 10-digit mobile number.';
+    if (payload.email && !/^\S+@\S+\.\S+$/.test(String(payload.email))) return 'Enter a valid email address.';
+    if (payload.gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(String(payload.gstin).toUpperCase())) return 'Enter a valid 15-character GSTIN.';
+    if (Number(payload.credit_days) < 0) return 'Credit days cannot be negative.';
+    return '';
+  }
   if (!payload.payment_method) return 'Select a payment mode.';
   if (payload.payment_method === 'bank' && !payload.bank_account_id) return 'Select the bank account used for this entry.';
   if (action.type === 'sale' && payload.payment_method === 'credit' && !payload.customer_id) return 'Select a customer for a credit sale.';
   if (action.type === 'sale' && payload.customer_name && !payload.customer_id) return 'Select the mentioned customer or add them before confirming the sale.';
   if (action.type === 'purchase' && payload.payment_method === 'credit' && !payload.supplier_id) return 'Select a supplier for a credit purchase.';
+  if (action.type === 'purchase' && payload.supplier_name && !payload.supplier_id) return 'Select the mentioned supplier or add them before confirming the purchase.';
   if (action.type === 'purchase' && payload.reverse_charge && payload.prices_include_gst) return 'Prices cannot include GST when reverse charge is enabled.';
   if (action.type === 'expense') {
     if (!expenseCategories.includes(payload.category)) return 'Select a valid expense category.';
@@ -74,7 +88,43 @@ function CustomerResolution({ action, lookups, customerMatches, onChange, onCust
   return <section className="ai-customer-resolution ai-customer-resolution-top"><div className="ai-customer-resolution-heading"><strong>Customer mentioned: {customerQuery}</strong><small>{matchingCustomers.length ? 'Select the correct customer or add a new one.' : 'No matching customer found. Add them before confirming the sale.'}</small></div>{matchingCustomers.length > 0 && <div className="ai-customer-matches">{matchingCustomers.map((customer) => <button type="button" key={customer.id} onClick={() => onChange({ ...action, payload: { ...payload, customer_id: customer.id, customer_name: customer.name } })}><span>{customer.name}</span><small>{customer.mobile || 'No mobile saved'}{customer.gstin ? ` · ${customer.gstin}` : ''}</small><i className="bx bx-chevron-right" /></button>)}</div>}<form className="ai-add-customer-form" onSubmit={addCustomer}><label>Customer name<input value={newCustomer.name} onChange={(event) => setNewCustomer((current) => ({ ...current, name: event.target.value }))} placeholder="Customer name" required /></label><label>Mobile<input value={newCustomer.mobile} onChange={(event) => setNewCustomer((current) => ({ ...current, mobile: event.target.value }))} placeholder="Mobile number" /></label><label>GSTIN<input value={newCustomer.gstin} maxLength="15" onChange={(event) => setNewCustomer((current) => ({ ...current, gstin: event.target.value.toUpperCase() }))} placeholder="15-character GSTIN" /></label><button type="submit" className="secondary-button" disabled={addingCustomer}>{addingCustomer ? 'Adding…' : 'Add customer'}</button></form>{customerError && <small className="ai-validation-error">{customerError}</small>}</section>;
 }
 
-function ProposalCard({ action, onChange, onConfirm, onCancel, busy, lookups, customerMatches, onCustomerAdded }) {
+function SupplierResolution({ action, lookups, supplierMatches, onChange, onSupplierAdded }) {
+  const payload = action.payload || {};
+  const supplierQuery = String(payload.supplier_name || '').trim();
+  const matchingSuppliers = supplierMatches || lookups.suppliers.filter((item) => supplierQuery && item.name.toLowerCase().includes(supplierQuery.toLowerCase()));
+  const [newSupplier, setNewSupplier] = useState({ name: supplierQuery, mobile: '', gstin: '' });
+  const [addingSupplier, setAddingSupplier] = useState(false);
+  const [supplierError, setSupplierError] = useState('');
+  if (action.type !== 'purchase' || !supplierQuery || payload.supplier_id) return null;
+  const addSupplier = async (event) => {
+    event.preventDefault();
+    const name = newSupplier.name.trim();
+    const mobile = newSupplier.mobile.trim();
+    const gstin = newSupplier.gstin.trim().toUpperCase();
+    if (!name) { setSupplierError('Supplier name is required.'); return; }
+    if (mobile && !/^\d{10}$/.test(mobile)) { setSupplierError('Enter a valid 10-digit mobile number.'); return; }
+    if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) { setSupplierError('Enter a valid 15-character GSTIN.'); return; }
+    setAddingSupplier(true); setSupplierError('');
+    try {
+      const { data } = await api.post('/suppliers', {
+        name,
+        mobile: mobile || null,
+        credit_days: 0,
+        msme_type: 'not_known',
+        udyam_number: null,
+        gstin: gstin || null,
+        state: null,
+        email: null,
+        address: null,
+      });
+      onSupplierAdded(data);
+    } catch (error) { setSupplierError(getErrorMessage(error, 'Could not add this supplier.')); }
+    finally { setAddingSupplier(false); }
+  };
+  return <section className="ai-customer-resolution ai-customer-resolution-top"><div className="ai-customer-resolution-heading"><strong>Supplier mentioned: {supplierQuery}</strong><small>{matchingSuppliers.length ? 'Select the correct supplier or add a new one.' : 'No matching supplier found. Add them before confirming the purchase.'}</small></div>{matchingSuppliers.length > 0 && <div className="ai-customer-matches">{matchingSuppliers.map((supplier) => <button type="button" key={supplier.id} onClick={() => onChange({ ...action, payload: { ...payload, supplier_id: supplier.id, supplier_name: supplier.name } })}><span>{supplier.name}</span><small>{supplier.mobile || 'No mobile saved'}{supplier.gstin ? ` · ${supplier.gstin}` : ''}</small><i className="bx bx-chevron-right" /></button>)}</div>}<form className="ai-add-customer-form" onSubmit={addSupplier}><label>Supplier name<input value={newSupplier.name} onChange={(event) => setNewSupplier((current) => ({ ...current, name: event.target.value }))} placeholder="Supplier name" required /></label><label>Mobile<input value={newSupplier.mobile} onChange={(event) => setNewSupplier((current) => ({ ...current, mobile: event.target.value }))} placeholder="Mobile number" /></label><label>GSTIN<input value={newSupplier.gstin} maxLength="15" onChange={(event) => setNewSupplier((current) => ({ ...current, gstin: event.target.value.toUpperCase() }))} placeholder="15-character GSTIN" /></label><button type="submit" className="secondary-button" disabled={addingSupplier}>{addingSupplier ? 'Adding…' : 'Add supplier'}</button></form>{supplierError && <small className="ai-validation-error">{supplierError}</small>}</section>;
+}
+
+function ProposalCard({ action, onChange, onConfirm, onCancel, busy, lookups }) {
   const payload = action.payload || {};
   const isProduct = action.type === 'product';
   const isExpense = action.type === 'expense';
@@ -90,12 +140,17 @@ function ProposalCard({ action, onChange, onConfirm, onCancel, busy, lookups, cu
 
   if (isProduct) return <div className="ai-proposal-card ai-product-proposal"><div className="ai-proposal-heading"><div><span className="eyebrow">PRODUCT · NEEDS REVIEW</span><strong>Add product or service</strong></div><i className="bx bx-cube" /></div><div className="ai-product-form-grid"><label className="ai-wide-field">Product or service name<input required value={payload.name || ''} onChange={(event) => update('name', event.target.value)} placeholder="e.g. Washing machine" /></label><label>SKU<input value={payload.sku || ''} onChange={(event) => update('sku', event.target.value)} /></label><label>Barcode<input value={payload.barcode || ''} onChange={(event) => update('barcode', event.target.value)} /></label><label>HSN / SAC<input value={payload.hsn_sac || ''} onChange={(event) => update('hsn_sac', event.target.value)} /></label><label>Category<select required value={payload.category_id || ''} onChange={(event) => update('category_id', event.target.value ? Number(event.target.value) : null)}><option value="">Select category</option>{(lookups.categories || []).map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}</select></label><label>Unit<select value={payload.unit_code || 'pcs'} onChange={(event) => update('unit_code', event.target.value)}>{[['pcs', 'Pieces'], ['kg', 'Kilograms'], ['g', 'Grams'], ['l', 'Litres'], ['ml', 'Millilitres'], ['m', 'Metres'], ['box', 'Boxes'], ['set', 'Sets'], ['hr', 'Hours'], ['day', 'Days']].map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label><label>GST rate<select value={payload.gst_rate ?? 0} onChange={(event) => update('gst_rate', Number(event.target.value))}>{[0, 0.25, 3, 5, 12, 18, 28, 40].map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label><label>Purchase price<input type="number" min="0" step="0.01" value={payload.purchase_price ?? ''} onChange={(event) => update('purchase_price', event.target.value)} /></label><label>Selling price<input type="number" min="0" step="0.01" value={payload.selling_price ?? ''} onChange={(event) => update('selling_price', event.target.value)} /></label><label>Low-stock alert<input type="number" min="0" step="0.001" value={payload.low_stock_threshold ?? ''} onChange={(event) => update('low_stock_threshold', event.target.value)} /></label></div><div className="ai-options-row"><label><input type="checkbox" checked={payload.is_service !== false && Boolean(payload.is_service)} onChange={(event) => onChange({ ...action, payload: { ...payload, is_service: event.target.checked, track_stock: event.target.checked ? false : payload.track_stock } })} /> This is a service</label><label><input type="checkbox" checked={Boolean(payload.track_stock) && !payload.is_service} disabled={Boolean(payload.is_service)} onChange={(event) => update('track_stock', event.target.checked)} /> Track stock</label><label><input type="checkbox" checked={Boolean(payload.batch_tracking)} onChange={(event) => update('batch_tracking', event.target.checked)} /> Track batches</label></div>{payload.track_stock && !payload.is_service && <div className="ai-opening-stock"><strong>Opening stock</strong><div className="ai-product-form-grid"><label>Quantity on hand<input type="number" min="0" step="0.001" value={payload.opening_quantity ?? ''} onChange={(event) => update('opening_quantity', event.target.value)} /></label><label>Unit cost<input type="number" min="0" step="0.01" value={payload.opening_unit_cost ?? ''} onChange={(event) => update('opening_unit_cost', event.target.value)} /></label></div></div>}<div className="ai-proposal-footer"><span>Unknown fields can be completed before saving.</span><div><button type="button" className="secondary-button" onClick={onCancel}>× Cancel</button><button type="button" className="primary-button" onClick={onConfirm} disabled={busy}>✓ Save product</button></div></div></div>;
 
+  if (action.type === 'customer' || action.type === 'supplier') {
+    const isCustomer = action.type === 'customer';
+    return <div className="ai-proposal-card ai-contact-proposal"><div className="ai-proposal-heading"><div><span className="eyebrow">{action.type.toUpperCase()} · NEEDS REVIEW</span><strong>{action.operation === 'update' ? 'Update' : 'Add'} {isCustomer ? 'customer' : 'supplier'}</strong></div><i className={`bx ${isCustomer ? 'bx-user-plus' : 'bx-store'}`} /></div><div className="ai-product-form-grid"><label className="ai-wide-field">{isCustomer ? 'Customer' : 'Supplier'} name<input required value={payload.name || ''} onChange={(event) => update('name', event.target.value)} placeholder={`Enter ${isCustomer ? 'customer' : 'supplier'} name`} /></label><label>Mobile<input inputMode="numeric" maxLength="10" value={payload.mobile || ''} onChange={(event) => update('mobile', event.target.value.replace(/\D/g, '').slice(0, 10))} placeholder="10-digit mobile" /></label><label>Email<input type="email" value={payload.email || ''} onChange={(event) => update('email', event.target.value)} placeholder="Email address" /></label><label>Credit days<input type="number" min="0" value={payload.credit_days ?? 0} onChange={(event) => update('credit_days', event.target.value)} /></label>{isCustomer && <label>Credit limit (₹)<input type="number" min="0" value={payload.credit_limit ?? ''} onChange={(event) => update('credit_limit', event.target.value)} placeholder="No limit" /></label>}<label>GSTIN<input maxLength="15" value={payload.gstin || ''} onChange={(event) => update('gstin', event.target.value.toUpperCase())} placeholder="15-character GSTIN" /></label>{!isCustomer && <label>MSME type<select value={payload.msme_type || 'not_known'} onChange={(event) => update('msme_type', event.target.value)}><option value="not_known">Not known</option><option value="micro">Micro</option><option value="small">Small</option><option value="medium">Medium</option><option value="not_applicable">Not applicable</option></select></label>}<label>State<input value={payload.state || ''} onChange={(event) => update('state', event.target.value)} placeholder="State" /></label><label className="ai-wide-field">Address<input value={payload.address || ''} onChange={(event) => update('address', event.target.value)} placeholder="Address" /></label></div><div className="ai-proposal-footer"><span>Review the details before saving.</span><div><button type="button" className="secondary-button" onClick={onCancel}>× Cancel</button><button type="button" className="primary-button" onClick={onConfirm} disabled={busy}>✓ Save {isCustomer ? 'customer' : 'supplier'}</button></div></div></div>;
+  }
+
   return <div className="ai-proposal-card">
     <div className="ai-proposal-heading"><div><span className="eyebrow">{action.type.toUpperCase()} · NEEDS REVIEW</span><strong>{action.type === 'sale' ? 'Sale' : action.type === 'purchase' ? 'Purchase' : 'Expense'} · {isExpense ? (payload.category || 'Uncategorised') : (action.type === 'sale' ? (payload.customer_name || 'Walk-in customer') : (payload.supplier_name || 'No supplier'))}</strong></div><i className="bx bx-edit-alt" /></div>
     <div className="ai-proposal-grid">
       <label>Date<input type="date" value={payload[dateKey] || new Date().toISOString().slice(0, 10)} onChange={(event) => update(dateKey, event.target.value)} /></label>
       {!isExpense && <label>GST %<select value={items[0]?.gst_rate ?? 0} onChange={(event) => updateGst(event.target.value)}>{[0, 0.25, 3, 5, 12, 18, 28, 40].map((rate) => <option key={rate} value={rate}>{rate}%</option>)}</select></label>}
-      {!isExpense && <label>{action.type === 'sale' ? 'Customer' : 'Supplier'}{action.type === 'sale' ? <select value={payload.customer_id || ''} onChange={(event) => { const selected = lookups.customers.find((item) => String(item.id) === event.target.value); onChange({ ...action, payload: { ...payload, customer_id: event.target.value ? Number(event.target.value) : null, customer_name: selected?.name || payload.customer_name || null } }); }}><option value="">Walk-in customer</option>{lookups.customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.mobile ? ` · ${item.mobile}` : ''}</option>)}</select> : <select value={payload.supplier_id || ''} onChange={(event) => update('supplier_id', event.target.value ? Number(event.target.value) : null)}><option value="">Select supplier</option>{lookups.suppliers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}</label>}
+      {!isExpense && <label>{action.type === 'sale' ? 'Customer' : 'Supplier'}{action.type === 'sale' ? <select value={payload.customer_id || ''} onChange={(event) => { const selected = lookups.customers.find((item) => String(item.id) === event.target.value); onChange({ ...action, payload: { ...payload, customer_id: event.target.value ? Number(event.target.value) : null, customer_name: selected?.name || payload.customer_name || null } }); }}><option value="">Walk-in customer</option>{lookups.customers.map((item) => <option key={item.id} value={item.id}>{item.name}{item.mobile ? ` · ${item.mobile}` : ''}</option>)}</select> : <select value={payload.supplier_id || ''} onChange={(event) => { const selected = lookups.suppliers.find((item) => String(item.id) === event.target.value); onChange({ ...action, payload: { ...payload, supplier_id: event.target.value ? Number(event.target.value) : null, supplier_name: selected?.name || payload.supplier_name || null } }); }}><option value="">Select supplier</option>{lookups.suppliers.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}</select>}</label>}
       {action.type === 'purchase' && <><label>Supplier bill no.<input value={payload.supplier_bill_number || ''} onChange={(event) => update('supplier_bill_number', event.target.value)} placeholder="Supplier bill number" /></label><label>Bill date<input type="date" value={payload.supplier_bill_date || ''} onChange={(event) => update('supplier_bill_date', event.target.value)} /></label></>}
     </div>
     <div className="ai-payment-row"><span>Payment mode</span><div>{(isExpense ? ['cash', 'upi', 'bank', 'card', 'unpaid'] : ['cash', 'upi', 'card', 'bank', 'credit']).map((method) => <button type="button" className={payload.payment_method === method ? 'selected' : ''} key={method} onClick={() => update('payment_method', method)}>{method === 'credit' ? 'Credit (udhaar)' : method.charAt(0).toUpperCase() + method.slice(1)}</button>)}</div></div>
@@ -107,6 +162,7 @@ function ProposalCard({ action, onChange, onConfirm, onCancel, busy, lookups, cu
   </div>;
 }
 export default function AiAccountantPage() {
+  const navigate = useNavigate();
   const { activeBusiness } = useAuth();
   const { confirm: confirmDialog } = useFeedback();
   const [settings, setSettings] = useState(null);
@@ -117,19 +173,25 @@ export default function AiAccountantPage() {
   const [conversationId, setConversationId] = useState(null);
   const [lookups, setLookups] = useState({ customers: [], suppliers: [], products: [], bankAccounts: [], categories: [] });
   const [customerMatches, setCustomerMatches] = useState([]);
+  const [supplierMatches, setSupplierMatches] = useState(null);
   const [input, setInput] = useState('');
+  const [hearing, setHearing] = useState('');
   const [attachedImage, setAttachedImage] = useState('');
   const [messages, setMessages] = useState([]);
   const [pending, setPending] = useState(null);
   const [busy, setBusy] = useState(false);
   const [listening, setListening] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [error, setError] = useState('');
   const [proposalError, setProposalError] = useState('');
   const fileRef = useRef(null);
   const recognitionRef = useRef(null);
-  const recorderRef = useRef(null);
-  const recordingTimerRef = useRef(null);
-  const silenceMonitorRef = useRef(null);
+  const recognitionInstanceRef = useRef(null);
+  const discardTranscriptRef = useRef(false);
+  const voiceInputRef = useRef(false);
+  const busyRef = useRef(false);
+  const hearingRef = useRef('');
+  const mountedRef = useRef(true);
 
   useEffect(() => {
     setMessages([]); setPending(null); setConversationId(null); setError('');
@@ -137,7 +199,10 @@ export default function AiAccountantPage() {
     setSettingsError('');
     Promise.all([api.get('/ai-accountant/settings'), api.get('/ai-accountant/conversations'), api.get('/customers', { params: { per_page: 50 } }), api.get('/suppliers', { params: { per_page: 50 } }), api.get('/inventory/products', { params: { per_page: 50 } }), api.get('/inventory/categories'), api.get('/banking/accounts')]).then(([settingsResponse, conversationsResponse, customersResponse, suppliersResponse, productsResponse, categoriesResponse, banksResponse]) => { setSettings(settingsResponse.data); setConversations(conversationsResponse.data.data || []); setLookups({ customers: customersResponse.data.data || [], suppliers: suppliersResponse.data.data || [], products: productsResponse.data.data || [], categories: categoriesResponse.data.data || [], bankAccounts: banksResponse.data.data || [] }); }).catch((requestError) => setSettingsError(getErrorMessage(requestError, 'Could not load the AI Accountant. Please try again.'))).finally(() => setSettingsLoading(false));
   }, [activeBusiness?.id]);
-  useEffect(() => () => { window.clearTimeout(recordingTimerRef.current); silenceMonitorRef.current?.(); recognitionRef.current?.stop(); recorderRef.current?.stop(); }, []);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; recognitionRef.current?.abort(); };
+  }, []);
   useEffect(() => {
     const query = pending?.type === 'sale' ? String(pending.payload?.customer_name || '').trim() : '';
     if (!query) { setCustomerMatches([]); return undefined; }
@@ -145,88 +210,190 @@ export default function AiAccountantPage() {
     api.get('/customers', { params: { search: query, per_page: 50 } }).then(({ data }) => { if (active) setCustomerMatches(data.data || []); }).catch(() => { if (active) setCustomerMatches([]); });
     return () => { active = false; };
   }, [pending?.type, pending?.payload?.customer_name]);
+  useEffect(() => {
+    const query = pending?.type === 'purchase' ? String(pending.payload?.supplier_name || '').trim() : '';
+    if (!query) { setSupplierMatches(null); return undefined; }
+    let active = true;
+    api.get('/suppliers', { params: { search: query, per_page: 50 } })
+      .then(({ data }) => { if (active) setSupplierMatches(data.data || []); })
+      .catch((requestError) => { if (active) { setSupplierMatches(null); setError(getErrorMessage(requestError, 'Could not search suppliers.')); } });
+    return () => { active = false; };
+  }, [pending?.type, pending?.payload?.supplier_name]);
 
-  const startNewChat = () => { recognitionRef.current?.stop(); setListening(false); setConversationId(null); setMessages([]); setPending(null); setProposalError(''); setError(''); setHistoryOpen(false); };
+  const startNewChat = () => {
+    if (recognitionRef.current) {
+      discardTranscriptRef.current = true;
+      recognitionRef.current.abort();
+      recognitionRef.current = null;
+      recognitionInstanceRef.current = null;
+    } else {
+      discardTranscriptRef.current = false;
+      setStopping(false);
+    }
+    setListening(false);
+    setInput('');
+    voiceInputRef.current = false;
+    hearingRef.current = '';
+    setHearing('');
+    setConversationId(null); setMessages([]); setPending(null); setProposalError(''); setError(''); setHistoryOpen(false);
+  };
   const openConversation = async (id) => { try { const { data } = await api.get(`/ai-accountant/conversations/${id}`); const loaded = data.messages || []; setConversationId(data.id); setMessages(loaded.map((message) => ({ role: message.role, content: message.content, action: message.action }))); const lastAction = [...loaded].reverse().find((message) => message.role === 'assistant' && message.action)?.action; setPending(lastAction || null); setHistoryOpen(false); } catch { setError('Could not open this conversation.'); } };
   const deleteConversation = async (id) => { if (!await confirmDialog({ title: 'Delete chat history?', message: 'This conversation will be permanently removed.', confirmLabel: 'Delete chat' })) return; try { await api.delete(`/ai-accountant/conversations/${id}`); setConversations((items) => items.filter((item) => item.id !== id)); if (conversationId === id) startNewChat(); } catch { setError('Could not delete this conversation.'); } };
 
-  const send = async (value = input) => {
-    const message = value.trim(); if (!message || busy) return;
-    setInput(''); setError(''); setProposalError(''); setPending(null); setBusy(true); setMessages((items) => [...items, { role: 'user', content: message }]);
+  const send = async (value = input, { forceModel = false } = {}) => {
+    const message = value.trim(); if (!message || busy || busyRef.current) return;
+    if (navigationRequestPattern.test(message)
+      && (!transactionRequestPattern.test(message) || navigationTargetPattern.test(message))) {
+      busyRef.current = true;
+      setBusy(true);
+      setError('');
+      try {
+        const intent = await resolveVoiceCommand(message);
+        const route = voiceCommandRoutes[intent.intent];
+        if (route) {
+          navigate(route);
+          return;
+        }
+        setError(intent.intent === 'unknown'
+          ? 'I could not find that page or form. Try naming a page or form available in your account.'
+          : 'That page or form cannot be opened from this command.');
+        return;
+      } catch (requestError) {
+        setError(requestError?.response?.data?.message || 'Voice command service is unavailable. Please try again.');
+        return;
+      } finally {
+        busyRef.current = false;
+        setBusy(false);
+      }
+    }
+    busyRef.current = true;
+    setError(''); setProposalError(''); setPending(null); setBusy(true);
+    setMessages((items) => [...items, { role: 'user', content: message }]);
     try {
-      const { data } = await api.post('/ai-accountant/chat', { message, history: messages, conversation_id: conversationId, image: attachedImage || undefined });
+      const { data } = await api.post('/ai-accountant/chat', { message, history: messages, conversation_id: conversationId, image: attachedImage || undefined, ...(forceModel ? { force_model: true } : {}) });
       setAttachedImage('');
       setConversationId(data.conversation_id || conversationId);
       setMessages((items) => [...items, { role: 'assistant', content: data.message, kind: data.kind, action: data.action, suggestions: data.suggestions || [] }]);
       if (data.action) setPending(data.action);
       api.get('/ai-accountant/conversations').then(({ data: historyData }) => setConversations(historyData.data || [])).catch(() => {});
     } catch (err) { setError(err.response?.data?.message || 'The AI service could not respond. Your books were not changed.'); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
 
   const confirm = async () => {
     if (!pending) return;
+    if (busyRef.current) return;
     const validationError = validateProposal(pending);
     if (validationError) { setProposalError(validationError); return; }
+    busyRef.current = true;
     setBusy(true); setError(''); setProposalError('');
     try { const { data } = await api.post('/ai-accountant/confirm', { action: pending }); setMessages((items) => [...items, { role: 'assistant', content: data.message || 'Entry posted successfully.' }]); setPending(null); }
     catch (err) { setError(err.response?.data?.message || 'The entry needs more details before it can be posted.'); }
-    finally { setBusy(false); }
+    finally { busyRef.current = false; setBusy(false); }
   };
 
   const updatePending = (action) => { setPending(action); setProposalError(''); };
   const handleCustomerAdded = (customer) => { setLookups((current) => ({ ...current, customers: [...current.customers.filter((item) => item.id !== customer.id), customer].sort((a, b) => a.name.localeCompare(b.name)) })); setPending((current) => current ? { ...current, payload: { ...current.payload, customer_id: customer.id, customer_name: customer.name } } : current); };
+  const handleSupplierAdded = (supplier) => { setLookups((current) => ({ ...current, suppliers: [...current.suppliers.filter((item) => item.id !== supplier.id), supplier].sort((a, b) => a.name.localeCompare(b.name)) })); setPending((current) => current ? { ...current, payload: { ...current.payload, supplier_id: supplier.id, supplier_name: supplier.name } } : current); };
 
   const toggleMic = () => {
-    if (listening) { window.clearTimeout(recordingTimerRef.current); silenceMonitorRef.current?.(); recognitionRef.current?.stop(); recorderRef.current?.stop(); return; }
-    const browserFallback = () => {
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
-      if (!SpeechRecognition) { setError('Voice input is not available in this browser. You can still type your message.'); return; }
-      const recognition = new SpeechRecognition(); recognition.lang = activeBusiness?.language === 'hi' ? 'hi-IN' : 'en-IN'; recognition.continuous = false; recognition.interimResults = true; recognition.maxAlternatives = 3;
-      recognition.onstart = () => setListening(true); recognition.onend = () => setListening(false);
-      recognition.onerror = (event) => { setListening(false); if (event.error !== 'aborted' && event.error !== 'no-speech') setError('Voice input stopped. Please try again or type instead.'); };
-      recognition.onresult = (event) => setInput(Array.from(event.results).map((result) => result[0].transcript).join(''));
-      recognitionRef.current = recognition;
-      try { recognition.start(); } catch { setListening(false); setError('Could not start voice input. Please try again.'); }
-    };
-    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { setError('Voice input is not available in this browser. You can still type your message.'); return; }
-    navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
-      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-      const recorder = new MediaRecorder(stream, { mimeType }); const chunks = []; recorderRef.current = recorder;
-      recorder.onstart = () => setListening(true);
-      recorder.ondataavailable = (event) => { if (event.data.size) chunks.push(event.data); };
-      recorder.onstop = async () => {
-        window.clearTimeout(recordingTimerRef.current);
-        silenceMonitorRef.current?.();
-        stream.getTracks().forEach((track) => track.stop()); setListening(false);
-        try { const result = await transcribeAudio(new Blob(chunks, { type: recorder.mimeType }), activeBusiness?.language === 'hi' ? 'hi' : 'en'); if (result.text?.trim()) setInput(result.text.trim()); else setError('No speech was detected. Please try again.'); }
-        catch { setError('Voice transcription failed. Please try again or type your message.'); }
-      };
-      recorder.start();
-      silenceMonitorRef.current = monitorSpeechEnd(stream, () => { if (recorder.state === 'recording') recorder.stop(); });
-      recordingTimerRef.current = window.setTimeout(() => {
-        if (recorder.state === 'recording') {
-          setError('Processing your voice input…');
-          recorder.stop();
+    if (recognitionRef.current || listening || stopping) {
+      if (!stopping) recognitionRef.current?.stop();
+      return;
+    }
+
+    setError('');
+    hearingRef.current = '';
+    setHearing('');
+    setInput('');
+    voiceInputRef.current = false;
+
+    const recognition = createBrowserSpeechRecognition({
+      continuous: true,
+      onTranscript: (transcript) => {
+        if (!mountedRef.current || !recognitionInstanceRef.current || !recognition.is(recognitionInstanceRef.current)) return;
+        setError('');
+        hearingRef.current = transcript || '';
+        setHearing(transcript || '');
+        if (transcript) {
+          voiceInputRef.current = true;
+          setInput(transcript);
         }
-      }, 10000);
-    }).catch(() => browserFallback());
+      },
+      onStopping: () => { if (mountedRef.current) setStopping(true); },
+      onError: (recognitionError) => {
+        if (!mountedRef.current) return;
+        if (recognitionError === 'aborted') return;
+        recognitionRef.current = null;
+        recognitionInstanceRef.current = null;
+        setListening(false);
+        setStopping(false);
+        setHearing('');
+        setError(recognitionError === 'not-allowed'
+          ? 'Microphone permission is blocked. Allow microphone access and try again.'
+          : 'Voice input stopped. Please try again or type instead.');
+      },
+      onEnd: (transcript) => {
+        if (!mountedRef.current) return;
+        const instanceId = recognitionInstanceRef.current;
+        if (!instanceId || !recognition.is(instanceId)) return; // ignore stale callbacks
+        recognitionRef.current = null;
+        recognitionInstanceRef.current = null;
+        setListening(false);
+        setStopping(false);
+        const finalText = (transcript || hearingRef.current || '').trim();
+        hearingRef.current = '';
+        setHearing('');
+        if (!finalText) { setError('No speech was detected. Please try again.'); return; }
+        setError('');
+        voiceInputRef.current = true;
+        setInput(finalText);
+      },
+    });
+
+    if (!recognition) {
+      setError('Voice input requires a supported browser such as Chrome or Edge. You can still type your message.');
+      return;
+    }
+    try {
+      recognitionRef.current = recognition;
+      recognitionInstanceRef.current = recognition.id;
+      recognition.start();
+      setListening(true);
+      setStopping(false);
+      setHearing('');
+    } catch {
+      recognitionRef.current = null;
+      recognitionInstanceRef.current = null;
+      setListening(false);
+      setStopping(false);
+      setError('Could not start voice input. Please try again.');
+    }
+  };
+
+  const submitInput = () => {
+    if (!input.trim() || busy || busyRef.current) return;
+    const forceModel = voiceInputRef.current;
+    voiceInputRef.current = false;
+    const message = input;
+    setInput('');
+    void send(message, { forceModel });
   };
 
   const attachImage = (event) => { const file = event.target.files?.[0]; if (!file) return; const reader = new FileReader(); reader.onload = () => { setAttachedImage(String(reader.result || '')); setInput((value) => `${value}${value ? ' ' : ''}[Receipt attached: ${file.name}]`); }; reader.readAsDataURL(file); };
 
   return <div className="ai-accountant-page">
-    <div className="ai-accountant-heading"><div><span className="eyebrow">KAROBAR ASSISTANT</span><h1>AI Accountant</h1><p>Speak or type in your language. You confirm before anything is posted.</p></div><div className="ai-heading-actions"><button type="button" className="secondary-button" onClick={() => setHistoryOpen(true)}><i className="bx bx-history" /> History</button><button type="button" className="secondary-button" onClick={startNewChat}><i className="bx bx-plus" /> New chat</button><div className="ai-round-actions"><button className={`ai-input-mic${listening ? ' is-listening' : ''}`} type="button" onClick={toggleMic} title={listening ? 'Stop listening' : 'Start voice input'} aria-label={listening ? 'Stop listening' : 'Start voice input'}><i className="bx bx-microphone" /></button></div></div></div>
+    <div className="ai-accountant-heading"><div><span className="eyebrow">KAROBAR ASSISTANT</span><h1>AI Accountant</h1><p>Speak or type in your language. You confirm before anything is posted.</p></div><div className="ai-heading-actions"><button type="button" className="secondary-button" onClick={() => setHistoryOpen(true)}><i className="bx bx-history" /> History</button><button type="button" className="secondary-button" onClick={startNewChat}><i className="bx bx-plus" /> New chat</button><div className="ai-round-actions"><button className={`ai-input-mic${listening || stopping ? ' is-listening' : ''}`} type="button" onClick={toggleMic} title={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening' : 'Start voice input'} aria-label={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening' : 'Start voice input'} aria-pressed={listening || stopping}><i className={`bx ${stopping ? 'bx-loader-alt bx-spin' : listening ? 'bx-stop-circle' : 'bx-microphone'}`} /></button></div></div></div>
     {historyOpen && <div className="ai-history-panel"><div className="ai-history-header"><div><span className="eyebrow">SAVED CONVERSATIONS</span><strong>Your AI Accountant history</strong></div><button type="button" onClick={() => setHistoryOpen(false)}>×</button></div>{conversations.length === 0 ? <p className="ai-history-empty">No saved chats yet.</p> : conversations.map((conversation) => <div className="ai-history-row" key={conversation.id}><button type="button" onClick={() => openConversation(conversation.id)}><strong>{conversation.title}</strong><small>{new Date(conversation.updated_at).toLocaleString()}</small></button><button type="button" className="ai-history-delete" onClick={() => deleteConversation(conversation.id)} title="Delete chat"><i className="bx bx-trash" /></button></div>)}</div>}
     {settingsLoading && <div className="ai-setup-card ai-loading-card"><div><strong>Preparing your AI Accountant</strong><p>Connecting your secure assistant and loading your business context…</p></div><span className="ai-loading-orb" aria-hidden="true"><i className="bx bx-loader-alt bx-spin" /></span></div>}
     {!settingsLoading && settingsError && <div className="ai-setup-card ai-error-card" role="alert"><div><strong>AI Accountant could not load</strong><p>{settingsError}</p></div><button type="button" className="secondary-button" onClick={() => window.location.reload()}>Try again</button></div>}
     {!settingsLoading && !settingsError && !settings?.configured && <div className="ai-setup-card"><div><strong>AI Accountant is not configured</strong><p>Ask your system administrator to configure Omega Plus securely on the server. API credentials are never managed or exposed in this dashboard.</p></div><span className="ai-secure-badge"><i className="bx bx-lock-alt" /> Server-managed</span></div>}
     <section className="ai-conversation-card">
-      {messages.length === 0 && <div className="ai-welcome"><div className={`ai-mic-hero ${listening ? 'is-listening' : ''}`} onClick={toggleMic} role="button" tabIndex="0" aria-label={listening ? 'Stop listening' : 'Start voice input'}><span className="ai-mic-circle"><i className="bx bx-microphone" /></span><span className={`ai-wave ${listening ? 'is-active' : ''}`} aria-hidden="true">▂▅▃▆▃▇▂▅▃▆▂▅</span><span className="ai-speak-label">{listening ? 'LISTENING…' : 'TAP TO SPEAK'}</span></div><h2>Tell me what happened today.</h2><p>Sales, purchases, expenses, payments — or ask anything about your business.</p><div className="ai-prompts"><span>TRY SAYING…</span><div>{prompts.map((prompt) => <button type="button" key={prompt} onClick={() => send(prompt)}>{prompt}</button>)}</div></div></div>}
+      {messages.length === 0 && <div className="ai-welcome"><button type="button" className={`ai-mic-hero ${listening || stopping ? 'is-listening' : ''}`} onClick={toggleMic} aria-pressed={listening || stopping} aria-label={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening' : 'Start voice input'}><span className="ai-mic-circle"><i className={`bx ${stopping ? 'bx-loader-alt bx-spin' : listening ? 'bx-stop-circle' : 'bx-microphone'}`} /></span><span className={`ai-wave ${listening ? 'is-active' : ''}`} aria-hidden="true">▂▅▃▆▃▇▂▅▃▆▂▅</span><span className="ai-speak-label">{stopping ? 'STOPPING… TAP TO RETRY' : listening ? 'TAP TO STOP' : 'TAP TO SPEAK'}</span></button><h2>Tell me what happened today.</h2><p>Sales, purchases, expenses, payments — or ask anything about your business.</p><div className="ai-prompts"><span>TRY SAYING…</span><div>{prompts.map((prompt) => <button type="button" key={prompt} onClick={() => send(prompt)}>{prompt}</button>)}</div></div></div>}
       <div className="ai-messages">{messages.map((message, index) => <div key={`${message.role}-${index}`} className={`ai-message-wrap ${message.role}`}><div className={`ai-message ${message.role}`}>{message.content}</div>{message.role === 'assistant' && message.suggestions?.length > 0 && <div className="ai-follow-up"><span>Continue with</span>{message.suggestions.map((suggestion) => <button type="button" key={suggestion} onClick={() => send(suggestion)} disabled={busy}>{suggestion}</button>)}</div>}</div>)}{busy && <div className="ai-message assistant ai-thinking"><i className="bx bx-loader-alt bx-spin" /> Understanding…</div>}</div>
-      {pending && <><CustomerResolution action={pending} lookups={lookups} customerMatches={customerMatches} onChange={updatePending} onCustomerAdded={handleCustomerAdded} /><ProposalCard action={pending} onChange={updatePending} onConfirm={confirm} onCancel={() => { setPending(null); setProposalError(''); }} busy={busy} lookups={lookups} /><div className="ai-validation-error" role="alert">{proposalError}</div></>}
+      {pending && <><CustomerResolution action={pending} lookups={lookups} customerMatches={customerMatches} onChange={updatePending} onCustomerAdded={handleCustomerAdded} /><SupplierResolution key={pending.payload?.supplier_name || ''} action={pending} lookups={lookups} supplierMatches={supplierMatches} onChange={updatePending} onSupplierAdded={handleSupplierAdded} /><ProposalCard action={pending} onChange={updatePending} onConfirm={confirm} onCancel={() => { setPending(null); setProposalError(''); }} busy={busy} lookups={lookups} /><div className="ai-validation-error" role="alert">{proposalError}</div></>}
     </section>
     <MessageBanner message={error} type="error" onDismiss={() => setError('')} />
-    <div className="ai-input-bar"><button type="button" className={`ai-input-mic${listening ? ' is-listening' : ''}`} onClick={toggleMic} title={listening ? 'Stop listening' : 'Start voice input'} aria-label={listening ? 'Stop listening' : 'Start voice input'}><i className="bx bx-microphone" /></button><button type="button" className="ai-camera" onClick={() => fileRef.current?.click()} title="Attach bill or receipt"><i className="bx bx-camera" /></button><input value={input} onChange={(event) => setInput(event.target.value)} onKeyDown={(event) => event.key === 'Enter' && send()} placeholder="Type what happened in your business…" /><button type="button" className="ai-send" onClick={() => send()} disabled={!input.trim() || busy}><i className="bx bx-up-arrow-alt" /></button><input ref={fileRef} type="file" accept="image/*" hidden onChange={attachImage} /></div>
+    <div className="ai-input-bar"><button type="button" className={`ai-input-mic${listening || stopping ? ' is-listening' : ''}`} onClick={toggleMic} title={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening' : 'Start voice input'} aria-label={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening' : 'Start voice input'} aria-pressed={listening || stopping}><i className={`bx ${stopping ? 'bx-loader-alt bx-spin' : listening ? 'bx-stop-circle' : 'bx-microphone'}`} /></button>{listening && hearing && <span className="ai-hearing" aria-live="polite">Hearing: {hearing}</span>}<button type="button" className="ai-camera" onClick={() => fileRef.current?.click()} title="Attach bill or receipt"><i className="bx bx-camera" /></button><input value={input} onChange={(event) => { setInput(event.target.value); if (!event.target.value) voiceInputRef.current = false; }} onKeyDown={(event) => { if (event.key === 'Enter') submitInput(); }} placeholder="Type what happened in your business…" /><button type="button" className="ai-send" onClick={submitInput} disabled={!input.trim() || busy}><i className="bx bx-up-arrow-alt" /></button><input ref={fileRef} type="file" accept="image/*" hidden onChange={attachImage} /></div>
   </div>;
 }

@@ -31,6 +31,7 @@ class PurchaseController extends Controller
         $businessId = $user->activeBusiness->id;
         $validated = $request->validate([
             'search' => ['nullable', 'string', 'max:100'],
+            'payment_method' => ['nullable', Rule::in(self::PAYMENT_METHODS)],
             'from' => ['nullable', 'date_format:Y-m-d'],
             'to' => ['nullable', 'date_format:Y-m-d'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:50'],
@@ -48,6 +49,7 @@ class PurchaseController extends Controller
             ->where('business_id', $businessId)
             ->when($validated['from'] ?? null, fn (Builder $query, string $date) => $query->whereDate('purchase_date', '>=', $date))
             ->when($validated['to'] ?? null, fn (Builder $query, string $date) => $query->whereDate('purchase_date', '<=', $date))
+            ->when($validated['payment_method'] ?? null, fn (Builder $query, string $method) => $query->where('payment_method', $method))
             ->when($validated['search'] ?? null, function (Builder $query, string $search): void {
                 $query->where(function (Builder $query) use ($search): void {
                     $query->where('purchase_number', 'like', "%{$search}%")

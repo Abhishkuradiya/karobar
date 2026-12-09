@@ -6,8 +6,10 @@ import MessageBanner from '../components/MessageBanner';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import { getExpenseCategoryLabel } from '../utils/expenseCategories';
 import { useFeedback } from '../context/FeedbackContext';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { matchesVoiceReference } from '../utils/voiceReferences';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 const paymentLabels = {
@@ -25,10 +27,11 @@ export default function ExpensesPage() {
   const queryString = searchParams.toString();
   const scanBillId = searchParams.get('scanBill');
   const expenseId = searchParams.get('expense');
+  const voiceNew = searchParams.get('voice') === 'new';
   const [expenses, setExpenses] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, total: 0, outstanding: 0 });
-  const [filters, setFilters] = useState({ fromInput: '', toInput: '', from: '', to: '' });
+  const [filters, setFilters] = useState({ fromInput: '', toInput: '', from: '', to: '', payment_method: '' });
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -40,12 +43,13 @@ export default function ExpensesPage() {
   const fetchExpenses = useCallback(() => api.get('/expenses', {
     params: {
       search: search || undefined,
+      payment_method: filters.payment_method || undefined,
       from: filters.from || undefined,
       to: filters.to || undefined,
       page,
       per_page: 15,
     },
-  }), [filters.from, filters.to, page, search]);
+  }), [filters.from, filters.payment_method, filters.to, page, search]);
 
   const applyExpenseResponse = (response) => {
     setExpenses(response.data.data);
@@ -82,6 +86,11 @@ export default function ExpensesPage() {
   }, [fetchExpenses]);
 
   useEffect(() => {
+    if (voiceNew) {
+      setDrawer({});
+      setSearchParams({}, { replace: true });
+      return undefined;
+    }
     if (!scanBillId && !expenseId) return undefined;
     let active = true;
     const request = expenseId
@@ -100,7 +109,7 @@ export default function ExpensesPage() {
       });
 
     return () => { active = false; };
-  }, [expenseId, scanBillId, setSearchParams]);
+  }, [expenseId, scanBillId, setSearchParams, voiceNew]);
 
   const updateFilter = (event) => {
     const { name, value } = event.target;
@@ -151,16 +160,43 @@ export default function ExpensesPage() {
     }
   };
 
-  const handleVoiceCommand = (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-expenses') { navigate('/expenses'); return; }
-    if (intent.type === 'new-expense') { setDrawer({}); return; }
-    if (intent.type === 'edit-expense') {
-      const match = expenses.find((expense) => expense.expense_number?.toLowerCase().includes(intent.reference));
-      if (match) setDrawer({ expense: match });
-      else setError(`Expense “${intent.reference}” was not found on this page.`);
+  const handleVoiceCommand = async (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent, ['payment_method']);
+      if (!command) {
+        setError('I could not match that request to the expense register search fields.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setSearchInput(command.search);
+      setSearch(command.search);
+      setFilters((current) => ({
+        ...current,
+        payment_method: command.filters.payment_method || '',
+        ...(command.clear ? { fromInput: '', toInput: '', from: '', to: '' } : {}),
+      }));
+      return;
+    }
+    if (intent.intent === 'view-expenses') { navigate('/expenses'); return; }
+    if (intent.intent === 'new-expense') { setDrawer({}); return; }
+    if (intent.intent === 'edit-expense') {
+      if (!intent.reference) {
+        setError('Please say the expense number, for example “edit expense EXP0001”.');
+        return;
+      }
+      try {
+        const response = await api.get('/expenses', { params: { search: intent.reference, per_page: 50 } });
+        const match = response.data.data?.find((expense) => matchesVoiceReference(expense.expense_number, intent.reference));
+        if (match) setDrawer({ expense: match });
+        else setError(`Expense “${intent.reference}” was not found in this business.`);
+      } catch (requestError) {
+        setError(getErrorMessage(requestError, 'Could not find that expense.'));
+      }
     }
   };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.expenses);
 
   return (
     <section className="page-stack">
@@ -170,7 +206,7 @@ export default function ExpensesPage() {
           <h1>Expenses</h1>
           <p>Record operating costs and keep GST, payments and payables in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>
+        <div className="page-actions"><button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>
           <i className="bx bx-plus me-1" /> New expense
         </button></div>
       </div>
@@ -201,6 +237,13 @@ export default function ExpensesPage() {
             <span>To</span>
             <input aria-label="To date" type="date" name="toInput" value={filters.toInput} onChange={updateFilter} />
           </label>
+          <label className="compact-field">
+            <span>Payment</span>
+            <select aria-label="Filter expenses by payment mode" name="payment_method" value={filters.payment_method} onChange={updateFilter}>
+              <option value="">All modes</option>
+              {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <button type="submit" className="btn btn-outline-secondary btn-sm">Apply</button>
         </form>
         <form className="search-form" onSubmit={submitSearch}>
@@ -221,9 +264,9 @@ export default function ExpensesPage() {
         ) : expenses.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state-icon"><i className="bx bx-receipt" /></span>
-            <h3>{search || filters.from || filters.to ? 'No matching expenses' : 'No expenses yet'}</h3>
+            <h3>{search || filters.from || filters.to || filters.payment_method ? 'No matching expenses' : 'No expenses yet'}</h3>
             <p>Rent, electricity, salaries and other day-to-day costs belong here.</p>
-            {!search && !filters.from && !filters.to && (
+            {!search && !filters.from && !filters.to && !filters.payment_method && (
               <button type="button" className="btn btn-primary" onClick={() => setDrawer({})}>Record your first expense</button>
             )}
           </div>

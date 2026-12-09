@@ -1,0 +1,313 @@
+<?php
+
+namespace App\Http\Controllers\Api;
+
+use App\Http\Controllers\Controller;
+use App\Models\AiAccountantSetting;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Http;
+
+class VoiceCommandController extends Controller
+{
+    public function resolve(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'transcript' => ['required', 'string', 'max:5000'],
+            'page_context' => ['nullable', 'array'],
+            'page_context.page' => ['required_with:page_context', 'string', 'max:60'],
+            'page_context.label' => ['required_with:page_context', 'string', 'max:80'],
+            'page_context.searchable_fields' => ['sometimes', 'array', 'max:20'],
+            'page_context.searchable_fields.*' => ['required', 'string', 'max:60'],
+            'page_context.filters' => ['sometimes', 'array', 'max:10'],
+            'page_context.filters.*.field' => ['required', 'regex:/^[a-z][a-z0-9_]{0,49}$/'],
+            'page_context.filters.*.label' => ['required', 'string', 'max:60'],
+            'page_context.filters.*.options' => ['sometimes', 'array', 'max:20'],
+            'page_context.filters.*.options.*' => ['string', 'max:40'],
+        ]);
+        $pageContext = $data['page_context'] ?? null;
+
+        // Resolve unambiguous app actions and filter resets locally before using the AI router.
+        if ($local = $this->resolveLocalCommand($data['transcript'], $pageContext)) {
+            return response()->json($local);
+        }
+
+        $setting = AiAccountantSetting::query()->first();
+        if (! $setting || ! $setting->api_key || ! $setting->base_url || ! $setting->model) {
+            return response()->json(['message' => 'Voice commands are not configured on the server.'], 503);
+        }
+
+        $system = <<<'PROMPT'
+You are Karobar's voice navigation router. Understand English, Hindi written in Devanagari, and Hinglish/Roman Hindi. Interpret the user's meaning from the whole sentence, not exact phrases. Users may speak casually, use local grammar, omit words, or mix languages. Return ONLY valid JSON, with no markdown, using exactly this shape:
+{"intent":"unknown","reference":null,"text":"","search":"","filters":[],"clear":false}
+
+Allowed intents:
+logout, new-business, search-current-page, unsupported-destructive-action,
+view-dashboard, view-assistant, view-scan-bills, view-gst, view-reports, view-business-checkup,
+view-cash-forecast, view-profit-by-product, view-cash-tally,
+view-activity, view-month-end-close, view-chart-of-accounts, view-opening-balances,
+view-import-data, view-settings, view-help-support, view-reorder-list, view-expiring-stock,
+view-sales, new-sale, edit-sale, view-purchases, new-purchase, edit-purchase,
+view-customers, new-customer, edit-customer, view-suppliers, new-supplier, edit-supplier,
+view-expenses, new-expense, edit-expense, view-banking, new-bank,
+view-inventory, new-product, edit-product, new-category,
+view-invoices, view-invoice, edit-invoice, new-credit-note, new-debit-note, view-journal, new-journal,
+new-account, new-opening-balance, new-import-data, new-scan-bill, unknown.
+
+Never perform, dispatch, or classify a destructive action. For any delete, remove-record, erase, or void request, return unsupported-destructive-action; users must do those manually. Use logout only for an explicit sign-out request. Use new-business to open the form to add a business. Use search-current-page only when an explicit find/search/filter request targets the active page described in the supplied context. Never use it to search a different page. Put free-text criteria in search and structured criteria in filters as an array of {"field":"...","value":"..."}, using only the supplied filter fields and option values. Use clear=true for explicit requests to clear the active page's search and filters. If the user mentions a record/page that is not the active table, do not redirect this search; classify the actual page navigation only when the user asks to open it. Use a new-* intent for requests to add/create/open a new form. Use edit-* when the user wants to change an existing record and extract its invoice, purchase, expense number, SKU, or person/product name into reference. Use view-* for requests to see/open/list a page without creating or editing. If the user says “open sales” it is view-sales; “open add new sale form” is new-sale. Do not invent a reference. Keep text as the meaning-preserving transcript. Do not answer the user; only classify the command.
+PROMPT;
+        $system .= ' Understand everyday Indian speech, incomplete grammar, speech-to-text mistakes, and mixed Hindi-English. Examples include: new sale page open karo, mujhe nayi sale bharni hai, sale ka form khol do, aaj ka purchase banana hai, kharcha add karna hai, customer jodna hai, supplier form kholo, product dalna hai, category bana do, credit note banao, journal entry kholo, add a chart account, dashboard kholo, scan bill open karo, GST page dikhao, reorder list dikhao, opening balances kholo, import data page kholo, invoice 27 dekhna hai, invoice 27 ko edit karna hai, purchase 12 badal do, mujhe woh invoice dikhao, and sales ka page kholo. Words like kholo, khol do, open karo, banana hai, bharni hai, jodna hai, dalna hai, badalna hai, sudharna hai, dekhna hai, and dikhao are action clues. If the user asks for a form to enter/add/create something, choose new-*. If the user asks to change/correct/update an existing record, choose edit-*. If the user asks to see/list/open existing records, choose view-*. Treat casual requests as intent, not exact commands. Extract references such as INV0027, PUR0001, EXP0001, SKU123, or a spoken person/product name. For an unambiguous request, never return unknown.';
+        if ($pageContext) {
+            $system .= "\nActive table context: ".json_encode([
+                'page' => $pageContext['page'],
+                'label' => $pageContext['label'],
+                'searchable_fields' => $pageContext['searchable_fields'] ?? [],
+                'filters' => $pageContext['filters'] ?? [],
+            ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+            $system .= "\nFor example, on the Sales register, “find invoice INV0027” uses search=\"INV0027\"; “find sales where payment mode is cash” uses filters=[{\"field\":\"payment_method\",\"value\":\"cash\"}]. Extract only the criteria, not the command words. Do not query or expose any business records.";
+        }
+
+        $payload = [
+            'model' => $setting->model,
+            'max_tokens' => 220,
+            'temperature' => 0,
+            'system' => $system,
+            'messages' => [['role' => 'user', 'content' => $data['transcript']]],
+        ];
+
+        try {
+            $response = Http::timeout(12)->withHeaders([
+                'Accept' => 'application/json',
+                'Content-Type' => 'application/json',
+                'x-api-key' => $setting->api_key,
+                'Authorization' => 'Bearer '.$setting->api_key,
+                'anthropic-version' => '2023-06-01',
+            ])->post(rtrim($setting->base_url, '/').'/v1/messages', $payload);
+        } catch (\Throwable $exception) {
+            report($exception);
+            return response()->json(['message' => 'Voice command service is temporarily unavailable.'], 503);
+        }
+
+        if ($response->failed()) {
+            return response()->json(['message' => 'Voice command service could not interpret this request.'], 502);
+        }
+
+        $text = collect($response->json('content', []))->where('type', 'text')->pluck('text')->implode("\n");
+        if ($text === '') {
+            $fallback = $response->json('choices.0.message.content');
+            $text = is_string($fallback) ? $fallback : '';
+        }
+        $parsed = $this->parseJson($text);
+        $allowed = [
+            'logout', 'new-business', 'search-current-page', 'unsupported-destructive-action',
+            'view-dashboard', 'view-assistant', 'view-scan-bills', 'view-gst', 'view-reports',
+            'view-business-checkup', 'view-cash-forecast', 'view-profit-by-product', 'view-cash-tally',
+            'view-activity', 'view-month-end-close', 'view-chart-of-accounts', 'view-opening-balances',
+            'view-import-data', 'view-settings', 'view-help-support', 'view-reorder-list', 'view-expiring-stock',
+            'view-sales', 'new-sale', 'edit-sale', 'view-purchases', 'new-purchase', 'edit-purchase',
+            'view-customers', 'new-customer', 'edit-customer', 'view-suppliers', 'new-supplier', 'edit-supplier',
+            'view-expenses', 'new-expense', 'edit-expense', 'view-banking', 'new-bank',
+            'view-inventory', 'new-product', 'edit-product', 'new-category', 'view-invoices', 'view-invoice', 'edit-invoice',
+            'new-credit-note', 'new-debit-note', 'view-journal', 'new-journal', 'new-account',
+            'new-opening-balance', 'new-import-data', 'new-scan-bill', 'unknown',
+        ];
+        $intent = $this->normalizeIntent($parsed['intent'] ?? null, $allowed);
+        $search = '';
+        $filters = [];
+        $clear = false;
+        if ($intent === 'search-current-page') {
+            $allowedFilters = collect($pageContext['filters'] ?? [])->keyBy('field');
+            $clear = filter_var($parsed['clear'] ?? false, FILTER_VALIDATE_BOOLEAN);
+            $search = $clear ? '' : (is_string($parsed['search'] ?? null) ? trim($parsed['search']) : '');
+            if (! $clear && is_array($parsed['filters'] ?? null)) {
+                foreach ($parsed['filters'] as $filter) {
+                    if (! is_array($filter) || ! isset($filter['field']) || ! is_scalar($filter['value'] ?? null)) {
+                        continue;
+                    }
+                    $definition = $allowedFilters->get($filter['field']);
+                    if (! $definition) {
+                        continue;
+                    }
+                    $value = trim((string) $filter['value']);
+                    if ($value === '') {
+                        continue;
+                    }
+                    $options = $definition['options'] ?? [];
+                    if ($options !== []) {
+                        $option = collect($options)->first(fn ($candidate) => mb_strtolower($candidate) === mb_strtolower($value));
+                        if ($option === null) {
+                            continue;
+                        }
+                        $value = $option;
+                    }
+                    $filters[$filter['field']] = $value;
+                }
+            }
+            if (! $pageContext || (! $clear && $search === '' && $filters === [])) {
+                $intent = 'unknown';
+            }
+        }
+        $reference = isset($parsed['reference']) && is_scalar($parsed['reference']) ? trim((string) $parsed['reference']) : null;
+        if (! $reference && preg_match('/\b(?:INV|PUR|EXP|SKU)[\s-]*[A-Z0-9]+\b/i', $data['transcript'], $match)) {
+            $reference = strtoupper((string) preg_replace('/[\s-]+/', '', $match[0]));
+        }
+
+        // Speech models sometimes classify a local-language request as the
+        // generic invoice list. Normalize the meaning when the sentence
+        // clearly contains an invoice number and a view/edit action.
+        $transcript = trim((string) $data['transcript']);
+        $lowerTranscript = mb_strtolower($transcript, 'UTF-8');
+        $invoiceReference = null;
+        if (preg_match('/\b(?:invoice|inv|bill)\s*(?:number|no\.?|#)?\s*([0-9]{1,8})\b/i', $transcript, $match)) {
+            $invoiceReference = 'INV'.str_pad($match[1], 4, '0', STR_PAD_LEFT);
+        } elseif (preg_match('/\bINV[\s-]*([0-9]{1,8})\b/i', $transcript, $match)) {
+            $invoiceReference = 'INV'.str_pad($match[1], 4, '0', STR_PAD_LEFT);
+        }
+        if ($invoiceReference && preg_match('/\b(open|show|view|see|display|dekh|dekhna|dikha|dikhana|khol|kholna|देख|दिखा|दिखाना|खोल|खोलना)\b/ui', $lowerTranscript)) {
+            $intent = 'view-invoice';
+            $reference = $invoiceReference;
+        } elseif ($invoiceReference && preg_match('/\b(edit|update|change|modify|correct|fix|badal|badalna|sudhar|sudharna|edit करना|बदल|सुधार)\b/ui', $lowerTranscript)) {
+            $intent = 'edit-invoice';
+            $reference = $invoiceReference;
+        }
+
+        return response()->json([
+            'intent' => $intent,
+            'reference' => $reference,
+            'text' => trim((string) ($parsed['text'] ?? $data['transcript'])),
+            'search' => $intent === 'search-current-page' ? mb_substr($search, 0, 100) : '',
+            'filters' => $intent === 'search-current-page'
+                ? collect($filters)->map(fn (string $value, string $field): array => ['field' => $field, 'value' => $value])->values()
+                : [],
+            'clear' => $intent === 'search-current-page' && $clear,
+        ]);
+    }
+
+    private function normalizeIntent(mixed $value, array $allowed): string
+    {
+        $raw = strtolower(trim((string) $value));
+        $normalized = str_replace(['_', ' ', '/'], '-', $raw);
+        $aliases = [
+            'add-sale' => 'new-sale', 'create-sale' => 'new-sale', 'open-new-sale' => 'new-sale',
+            'add-purchase' => 'new-purchase', 'create-purchase' => 'new-purchase', 'open-new-purchase' => 'new-purchase',
+            'add-expense' => 'new-expense', 'create-expense' => 'new-expense',
+            'add-customer' => 'new-customer', 'create-customer' => 'new-customer',
+            'add-supplier' => 'new-supplier', 'create-supplier' => 'new-supplier',
+            'add-product' => 'new-product', 'create-product' => 'new-product',
+            'add-bank' => 'new-bank', 'create-bank' => 'new-bank',
+            'add-category' => 'new-category', 'create-category' => 'new-category',
+            'add-account' => 'new-account', 'create-account' => 'new-account',
+            'add-opening-balance' => 'new-opening-balance', 'create-opening-balance' => 'new-opening-balance',
+            'add-scan-bill' => 'new-scan-bill', 'create-scan-bill' => 'new-scan-bill',
+            'open-invoice' => 'view-invoice', 'show-invoice' => 'view-invoice',
+        ];
+        $normalized = $aliases[$normalized] ?? $normalized;
+        return in_array($normalized, $allowed, true) ? $normalized : 'unknown';
+    }
+
+    private function resolveLocalCommand(string $transcript, ?array $pageContext = null): ?array
+    {
+        $text = mb_strtolower(trim($transcript), 'UTF-8');
+        $text = preg_replace('/[!?.,]+/u', ' ', $text) ?? $text;
+        $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
+
+        if ($pageContext && preg_match('/\b(?:clear|reset|remove)\s+(?:(?:the|all)\s+)?(?:search|filters?)\b|(?:साफ|हटाओ)\s+(?:करो|कर|दो)?/u', $text)) {
+            return [
+                'intent' => 'search-current-page',
+                'reference' => null,
+                'text' => trim($transcript),
+                'search' => '',
+                'filters' => [],
+                'clear' => true,
+            ];
+        }
+        if (preg_match('/\b(?:delete|remove|erase|void)\b|(?:डिलीट|मिटा|हटा)/iu', $text)) {
+            return ['intent' => 'unsupported-destructive-action', 'reference' => null, 'text' => trim($transcript)];
+        }
+        if (preg_match('/\b(?:log\s*out|logout|sign\s*out|signout|log\s*off|sign\s+me\s+out|log\s+me\s+out)\b|(?:लॉग\s*आउट|साइन\s*आउट)/u', $text)) {
+            return ['intent' => 'logout', 'reference' => null, 'text' => trim($transcript)];
+        }
+        if (preg_match('/\b(?:(?:new|add|create)\s+(?:a\s+)?(?:business|busness|bussiness)|(?:business|busness|bussiness)\s+(?:form|add|create|new)|(?:business|busness|bussiness).{0,35}\bform)\b/u', $text)
+            || preg_match('/(?:नया|नई)\s+(?:बिजनेस|व्यवसाय)|(?:बिजनेस|व्यवसाय)\s+फॉर्म/u', $text)) {
+            return ['intent' => 'new-business', 'reference' => null, 'text' => trim($transcript)];
+        }
+        $entities = [
+            'dashboard' => ['new' => null, 'view' => 'dashboard', 'words' => ['dashboard', 'home page', 'home']],
+            'assistant' => ['new' => null, 'view' => 'assistant', 'words' => ['ai accountant', 'accountant assistant', 'assistant']],
+            'scan-bills' => ['new' => 'scan-bill', 'view' => 'scan-bills', 'words' => ['scan bills', 'scan bill', 'bill scanning', 'receipt scan']],
+            'gst' => ['new' => null, 'view' => 'gst', 'words' => ['gst', 'tax reports', 'gst return']],
+            'business-checkup' => ['new' => null, 'view' => 'business-checkup', 'words' => ['business checkup', 'business check-up']],
+            'cash-forecast' => ['new' => null, 'view' => 'cash-forecast', 'words' => ['cash forecast']],
+            'profit-by-product' => ['new' => null, 'view' => 'profit-by-product', 'words' => ['profit by product']],
+            'reports' => ['new' => null, 'view' => 'reports', 'words' => ['reports', 'report']],
+            'cash-tally' => ['new' => null, 'view' => 'cash-tally', 'words' => ['cash tally', 'cash count', 'cash balance']],
+            'activity' => ['new' => null, 'view' => 'activity', 'words' => ['activity', 'audit log']],
+            'month-end-close' => ['new' => null, 'view' => 'month-end-close', 'words' => ['month end close', 'month-end close', 'closing checklist']],
+            'chart-of-accounts' => ['new' => 'account', 'view' => 'chart-of-accounts', 'words' => ['chart of accounts', 'chart account', 'ledger accounts']],
+            'opening-balances' => ['new' => 'opening-balance', 'view' => 'opening-balances', 'words' => ['opening balances', 'opening balance']],
+            'import-data' => ['new' => 'import-data', 'view' => 'import-data', 'words' => ['import data', 'data import']],
+            'settings' => ['new' => null, 'view' => 'settings', 'words' => ['settings', 'preferences']],
+            'help-support' => ['new' => null, 'view' => 'help-support', 'words' => ['help and support', 'help support', 'support', 'help']],
+            'reorder-list' => ['new' => null, 'view' => 'reorder-list', 'words' => ['reorder list', 'reorder', 'low stock']],
+            'expiring-stock' => ['new' => null, 'view' => 'expiring-stock', 'words' => ['expiring stock', 'expiry list', 'expiring products']],
+            'credit-notes' => ['new' => 'credit-note', 'view' => null, 'words' => ['credit note', 'credit notes']],
+            'debit-notes' => ['new' => 'debit-note', 'view' => null, 'words' => ['debit note', 'debit notes']],
+            'sales' => ['new' => 'sale', 'words' => ['sales', 'sale', 'bikri', 'becha', 'beche', 'bechi']],
+            'purchases' => ['new' => 'purchase', 'words' => ['purchase', 'purchases', 'kharid', 'kharida', 'kharidi', 'kharide']],
+            'expenses' => ['new' => 'expense', 'words' => ['expense', 'expenses', 'kharcha', 'kharch', 'kharche']],
+            'customers' => ['new' => 'customer', 'words' => ['customer', 'customers', 'client', 'grahak']],
+            'suppliers' => ['new' => 'supplier', 'words' => ['supplier', 'suppliers', 'vendor', 'vikreta']],
+            'categories' => ['new' => 'category', 'view' => null, 'words' => ['category', 'categories']],
+            'inventory' => ['new' => 'product', 'words' => ['inventory', 'product', 'products', 'item', 'maal', 'samaan']],
+            'journals' => ['new' => 'journal', 'view' => 'journal', 'words' => ['journal', 'journals', 'adjustment']],
+            'banking' => ['new' => 'bank', 'words' => ['bank', 'banking', 'account']],
+            'invoices' => ['new' => 'sale', 'words' => ['invoice', 'invoices', 'bill', 'bills']],
+        ];
+        $entity = null;
+        foreach ($entities as $name => $definition) {
+            foreach ($definition['words'] as $word) {
+                if (preg_match('/(?:^|\s)'.preg_quote($word, '/').'(?=\s|$)/u', $text)) {
+                    $entity = $name;
+                    break 2;
+                }
+            }
+        }
+        if (! $entity) return null;
+
+        $newRequest = preg_match('/\b(?:new|add|create|make|prepare|issue|import|form|banana|banani|banao|bharna|bharni|jodna|jod do|daalna|daal do)\b/u', $text)
+            || ($entity === 'journals' && preg_match('/\bjournal\s+entry\b/u', $text));
+        $viewRequest = preg_match('/\b(?:go(?:\s+to)?|navigate(?:\s+to)?|take me to|open|show|view|list|page|dekh(?:o|na)?|dikha(?:o|na)?|dikhana|dekho|kholo|khol do)\b/u', $text);
+        $viewEntity = array_key_exists('view', $entities[$entity]) ? $entities[$entity]['view'] : $entity;
+        $intent = $newRequest && $entities[$entity]['new']
+            ? 'new-'.$entities[$entity]['new']
+            : ($viewRequest && $viewEntity ? 'view-'.$viewEntity : null);
+        if (! $intent) return null;
+
+        $reference = null;
+        if ($entity === 'invoices' && $intent === 'view-invoices') {
+            if (preg_match('/\b(?:invoice|inv|bill)\s*(?:number|no\.?|#)?\s*([0-9]{1,8})\b/i', $transcript, $match)) {
+                $reference = 'INV'.str_pad($match[1], 4, '0', STR_PAD_LEFT);
+                $intent = preg_match('/\b(?:edit|update|change|correct|fix)\b/u', $text) ? 'edit-invoice' : 'view-invoice';
+            } elseif (preg_match('/\bINV[\s-]*([0-9]{1,8})\b/i', $transcript, $match)) {
+                $reference = 'INV'.str_pad($match[1], 4, '0', STR_PAD_LEFT);
+                $intent = preg_match('/\b(?:edit|update|change|correct|fix)\b/u', $text) ? 'edit-invoice' : 'view-invoice';
+            }
+        }
+
+        return ['intent' => $intent, 'reference' => $reference, 'text' => trim($transcript)];
+    }
+
+    private function parseJson(string $text): array
+    {
+        $text = trim(preg_replace('/^```(?:json)?|```$/mi', '', $text));
+        $decoded = json_decode($text, true);
+        if (is_array($decoded)) return $decoded;
+        $start = strpos($text, '{');
+        $end = strrpos($text, '}');
+        if ($start !== false && $end !== false && $end > $start) {
+            $decoded = json_decode(substr($text, $start, $end - $start + 1), true);
+            if (is_array($decoded)) return $decoded;
+        }
+        return [];
+    }
+}

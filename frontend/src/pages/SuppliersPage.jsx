@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import SupplierFormDrawer from '../components/SupplierFormDrawer';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import { useFeedback } from '../context/FeedbackContext';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 import MessageBanner from '../components/MessageBanner';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
@@ -19,6 +20,7 @@ const msmeLabels = {
 export default function SuppliersPage() {
   const { confirm } = useFeedback();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [suppliers, setSuppliers] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
   const [summary, setSummary] = useState({ count: 0, outstanding: 0 });
@@ -29,6 +31,12 @@ export default function SuppliersPage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [drawer, setDrawer] = useState(null);
+
+  useEffect(() => {
+    if (searchParams.get('voice') !== 'new') return;
+    setDrawer({ supplier: null });
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
 
   const fetchSuppliers = useCallback(() => api.get('/suppliers', {
     params: { search: search || undefined, page, per_page: 15 },
@@ -102,16 +110,42 @@ export default function SuppliersPage() {
     }
   };
 
-  const handleVoiceCommand = (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-suppliers') { navigate('/suppliers'); return; }
-    if (intent.type === 'new-supplier') { setDrawer({ supplier: null }); return; }
-    if (intent.type === 'edit-supplier') {
-      const match = suppliers.find((supplier) => supplier.name.toLowerCase().includes(intent.reference));
-      if (match) setDrawer({ supplier: match });
-      else setError(`Supplier “${intent.reference}” was not found on this page.`);
+  const handleVoiceCommand = async (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent);
+      if (!command) {
+        setError('I could not match that request to supplier name, mobile, email, or GSTIN.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setSearchInput(command.search);
+      setSearch(command.search);
+      return;
+    }
+    if (intent.intent === 'view-suppliers') { navigate('/suppliers'); return; }
+    if (intent.intent === 'new-supplier') { setDrawer({ supplier: null }); return; }
+    if (intent.intent === 'edit-supplier') {
+      const reference = String(intent.reference || '').trim();
+      if (!reference) {
+        setError('Please say the supplier name or mobile number to edit.');
+        return;
+      }
+      try {
+        const response = await api.get('/suppliers', { params: { search: reference, per_page: 50 } });
+        const normalizedReference = reference.toLowerCase();
+        const match = response.data.data?.find((supplier) => supplier.name.toLowerCase().includes(normalizedReference)
+          || String(supplier.mobile || '').includes(reference)
+          || String(supplier.gstin || '').toLowerCase().includes(normalizedReference));
+        if (match) setDrawer({ supplier: match });
+        else setError(`Supplier “${reference}” was not found in this business.`);
+      } catch (requestError) {
+        setError(getErrorMessage(requestError, 'Could not find that supplier.'));
+      }
     }
   };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.suppliers);
 
   return (
     <section className="page-stack">
@@ -121,7 +155,7 @@ export default function SuppliersPage() {
           <h1>Suppliers</h1>
           <p>Manage supplier details, payment terms and balances due.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button type="button" className="btn btn-primary" onClick={() => setDrawer({ supplier: null })}>
+        <div className="page-actions"><button type="button" className="btn btn-primary" onClick={() => setDrawer({ supplier: null })}>
           <i className="bx bx-plus me-1" /> Add supplier
         </button></div>
       </div>

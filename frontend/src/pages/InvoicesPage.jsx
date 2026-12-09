@@ -5,16 +5,19 @@ import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import './inventory-banking-invoices.css';
 import { useFeedback } from '../context/FeedbackContext';
 import PaginationControls from '../components/PaginationControls';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { useNavigate } from 'react-router-dom';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { useNavigate, useSearchParams } from 'react-router-dom';
+import { matchesVoiceReference } from '../utils/voiceReferences';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const today = () => new Date().toISOString().slice(0, 10);
-const emptyFilters = { search: '', from: '', to: '', status: 'all' };
+const emptyFilters = { search: '', from: '', to: '', status: 'all', payment_method: '' };
 
 export default function InvoicesPage() {
   const { confirm } = useFeedback();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const [tab, setTab] = useState('invoices');
   const [filters, setFilters] = useState(emptyFilters);
   const [invoices, setInvoices] = useState([]);
@@ -46,6 +49,7 @@ export default function InvoicesPage() {
         from: filters.from || undefined,
         to: filters.to || undefined,
         status: filters.status,
+        payment_method: filters.payment_method || undefined,
         page,
         per_page: 15,
       },
@@ -81,7 +85,7 @@ export default function InvoicesPage() {
     }
   };
 
-  const startReturnNote = async (type) => {
+  const startReturnNote = useCallback(async (type) => {
     setError('');
     setSaving(true);
     try {
@@ -106,7 +110,14 @@ export default function InvoicesPage() {
     } finally {
       setSaving(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    const voice = searchParams.get('voice');
+    if (voice !== 'credit-note' && voice !== 'debit-note') return;
+    setSearchParams({}, { replace: true });
+    void startReturnNote(voice === 'credit-note' ? 'credit' : 'debit');
+  }, [searchParams, setSearchParams, startReturnNote]);
 
   const startEditReturnNote = async (note) => {
     const type = note.note_type;
@@ -229,24 +240,65 @@ export default function InvoicesPage() {
     setFilters((current) => ({ ...current, [event.target.name]: event.target.value }));
   };
 
-  const handleVoiceCommand = async (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-invoices') {
+  const handleVoiceCommand = async (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent, ['payment_method', 'status']);
+      if (!command) {
+        setError('I could not match that request to the invoice register search fields.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setTab('invoices');
+      setFilters((current) => ({
+        ...current,
+        search: command.search,
+        payment_method: command.filters.payment_method || '',
+        status: command.filters.status || 'all',
+        ...(command.clear ? { from: '', to: '' } : {}),
+      }));
+      return;
+    }
+    if (intent.intent === 'view-invoices') {
       setTab('invoices');
       setPage(1);
       return;
     }
-    if (intent.type === 'credit-note') return startReturnNote('credit');
-    if (intent.type === 'debit-note') return startReturnNote('debit');
-    if (intent.type !== 'edit-invoice') return;
+    if (intent.intent === 'view-invoice') {
+      if (!intent.reference) {
+        setTab('invoices');
+        setPage(1);
+        return;
+      }
+      setError('');
+      try {
+        // The invoice index already includes the customer and line items needed
+        // by the viewer, so avoid the previous sales lookup + second detail call.
+        const response = await api.get('/invoices', { params: { search: intent.reference, status: 'all', per_page: 50 } });
+        const sale = response.data.data?.find((item) => matchesVoiceReference(item.invoice_number, intent.reference));
+        if (!sale) {
+          setError(`Invoice ${intent.reference} was not found in this business.`);
+          return;
+        }
+        setTab('invoices');
+        setSelectedInvoice(sale);
+      } catch (requestError) {
+        setError(getErrorMessage(requestError, 'Could not open that invoice.'));
+      }
+      return;
+    }
+    if (intent.intent === 'new-credit-note') return startReturnNote('credit');
+    if (intent.intent === 'new-debit-note') return startReturnNote('debit');
+    if (intent.intent !== 'edit-invoice') return;
     if (!intent.reference) {
       setError('Please say the invoice number, for example “edit invoice INV0027”.');
       return;
     }
     setError('');
     try {
-      const response = await api.get('/sales', { params: { search: intent.reference, per_page: 50 } });
-      const sale = response.data.data?.find((item) => String(item.invoice_number).toUpperCase() === intent.reference);
+      const response = await api.get('/invoices', { params: { search: intent.reference, status: 'all', per_page: 50 } });
+      const sale = response.data.data?.find((item) => matchesVoiceReference(item.invoice_number, intent.reference));
       if (!sale) {
         setError(`Invoice ${intent.reference} was not found in this business.`);
         return;
@@ -256,6 +308,11 @@ export default function InvoicesPage() {
       setError(getErrorMessage(requestError, 'Could not find that invoice.'));
     }
   };
+  const voiceSearchContext = useMemo(
+    () => (tab === 'invoices' ? voiceSearchContexts.invoices : null),
+    [tab],
+  );
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);
   const settlementOptions = [
     { value: 'cash', label: 'Cash' }, { value: 'upi', label: 'UPI' }, { value: 'card', label: 'Card' },
     { value: 'bank', label: 'Bank transfer' }, { value: 'credit', label: 'Adjust outstanding balance' },
@@ -263,7 +320,7 @@ export default function InvoicesPage() {
 
   return (
     <section className="page-stack">
-      <div className="page-heading"><div><span className="eyebrow">CUSTOMER INVOICES & RETURNS</span><h1>Invoices</h1><p>Review issued invoices and keep credit and debit notes linked to the original transaction.</p></div><div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><div className="d-flex gap-2"><button type="button" className="btn btn-outline-primary" disabled={saving} onClick={() => startReturnNote('debit')}><i className="bx bx-minus-circle me-1" /> Debit note</button><button type="button" className="btn btn-primary" disabled={saving} onClick={() => startReturnNote('credit')}><i className="bx bx-undo me-1" /> Credit note</button></div></div></div>
+      <div className="page-heading"><div><span className="eyebrow">CUSTOMER INVOICES & RETURNS</span><h1>Invoices</h1><p>Review issued invoices and keep credit and debit notes linked to the original transaction.</p></div><div className="page-actions"><div className="d-flex gap-2"><button type="button" className="btn btn-outline-primary" disabled={saving} onClick={() => startReturnNote('debit')}><i className="bx bx-minus-circle me-1" /> Debit note</button><button type="button" className="btn btn-primary" disabled={saving} onClick={() => startReturnNote('credit')}><i className="bx bx-undo me-1" /> Credit note</button></div></div></div>
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
       <MessageBanner message={error} type="error" onDismiss={() => setError('')} />
       <div className="finance-tabs" role="tablist" aria-label="Invoice records">
@@ -275,7 +332,7 @@ export default function InvoicesPage() {
       </div>
       <section className="data-card">
         <div className="data-card-toolbar invoice-toolbar"><div><h2>{tab === 'invoices' ? 'Invoice register' : tab === 'credit-notes' ? 'Sales returns' : 'Purchase returns'}</h2><span className="muted-copy">{tab === 'invoices' ? 'Printed invoices include original sale details.' : 'Each note adjusts its original transaction and accounting entries.'}</span></div>
-          <form className="invoice-filter" onSubmit={(event) => event.preventDefault()}><label className="compact-field"><span>From</span><input aria-label="From date" type="date" name="from" value={filters.from} onChange={updateFilter} /></label><label className="compact-field"><span>To</span><input aria-label="To date" type="date" name="to" value={filters.to} onChange={updateFilter} /></label>{tab === 'invoices' && <><label className="compact-field"><span>Status</span><select name="status" value={filters.status} onChange={updateFilter}><option value="all">All invoices</option><option value="active">Active</option><option value="void">Voided</option></select></label><label className="search-box"><i className="bx bx-search" /><input name="search" aria-label="Search invoices" placeholder="Invoice or customer" value={filters.search} onChange={updateFilter} /></label></>}</form>
+          <form className="invoice-filter" onSubmit={(event) => event.preventDefault()}><label className="compact-field"><span>From</span><input aria-label="From date" type="date" name="from" value={filters.from} onChange={updateFilter} /></label><label className="compact-field"><span>To</span><input aria-label="To date" type="date" name="to" value={filters.to} onChange={updateFilter} /></label>{tab === 'invoices' && <><label className="compact-field"><span>Status</span><select name="status" value={filters.status} onChange={updateFilter}><option value="all">All invoices</option><option value="active">Active</option><option value="void">Voided</option><option value="paid">Paid</option><option value="unpaid">Unpaid</option></select></label><label className="compact-field"><span>Payment</span><select aria-label="Filter invoices by payment mode" name="payment_method" value={filters.payment_method} onChange={updateFilter}><option value="">All modes</option>{[['cash', 'Cash'], ['upi', 'UPI'], ['card', 'Card'], ['bank', 'Bank'], ['credit', 'Credit']].map(([value, label]) => <option key={value} value={value}>{label}</option>)}</select></label><label className="search-box"><i className="bx bx-search" /><input name="search" aria-label="Search invoices" placeholder="Invoice or customer" value={filters.search} onChange={updateFilter} /></label></>}</form>
         </div>
         {loading ? <div className="loading-state">Loading records…</div> : tab === 'invoices' ? invoices.length === 0 ? <div className="empty-state"><h3>No invoices found</h3><p>Sales recorded in this business appear here as invoices.</p></div> : <><div className="table-responsive"><table className="business-table invoices-table"><thead><tr><th>S.No.</th><th>Invoice</th><th>Date</th><th>Customer</th><th>Payment</th><th>Status</th><th className="text-end">Total</th><th className="text-end">Due</th><th /></tr></thead><tbody>{invoices.map((invoice, index) => <tr key={invoice.id} className={invoice.status === 'void' ? 'invoice-void-row' : ''}><td>{(page - 1) * 15 + index + 1}</td><td><button className="invoice-link-button" type="button" onClick={() => openInvoice(invoice)}><strong>{invoice.invoice_number}</strong></button></td><td>{formatDate(invoice.sale_date)}</td><td>{invoice.customer?.name || invoice.customer_name_snapshot}</td><td className="text-capitalize">{invoice.payment_method}</td><td><span className={`invoice-status ${invoice.status}`}>{invoice.status}</span></td><td className="text-end fw-semibold">{formatMoney(invoice.total)}</td><td className="text-end">{formatMoney(invoice.balance_due)}</td><td><button type="button" className="icon-button" title="View invoice" aria-label={`View ${invoice.invoice_number}`} onClick={() => openInvoice(invoice)}><i className="bx bx-show" /></button></td></tr>)}</tbody></table></div><PaginationControls page={page} meta={invoiceMeta} onChange={setPage} /></> : notes.length === 0 ? <div className="empty-state"><h3>No {tab === 'credit-notes' ? 'credit' : 'debit'} notes in this date range</h3><p>Create a note to record a customer or supplier return.</p></div> : <div className="table-responsive"><table className="business-table"><thead><tr><th>Note</th><th>Date</th><th>{tab === 'credit-notes' ? 'Invoice' : 'Purchase'}</th><th>Counterparty</th><th>Settlement</th><th className="text-end">Total</th><th>Actions</th></tr></thead><tbody>{notes.map((note) => <tr key={note.id}><td><strong>{note.note_number}</strong><small className="table-subtext">{note.items.length} returned line(s)</small></td><td>{formatDate(note.note_date)}</td><td>{note.sale?.invoice_number || note.purchase?.purchase_number || '—'}</td><td>{note.counterparty_name_snapshot}</td><td className="text-capitalize">{note.settlement_method}</td><td className="text-end fw-semibold">{formatMoney(note.total)}</td><td><div className="return-note-actions"><button type="button" className="btn btn-sm btn-outline-primary" disabled={saving || deletingNoteId === note.id} onClick={() => startEditReturnNote(note)}><i className="bx bx-edit me-1" /> Edit</button><button type="button" className="btn btn-sm btn-outline-danger" disabled={saving || deletingNoteId === note.id} onClick={() => deleteReturnNote(note)}>{deletingNoteId === note.id ? <span className="spinner-border spinner-border-sm" aria-label="Deleting" /> : <><i className="bx bx-trash me-1" /> Delete</>}</button></div></td></tr>)}</tbody></table></div>}
       </section>

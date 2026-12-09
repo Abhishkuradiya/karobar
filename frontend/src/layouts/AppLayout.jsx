@@ -1,7 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/useAuth';
+import { VoiceCommandContext } from '../context/VoiceCommandContext';
 import SneatLogo from '../components/SneatLogo';
+import { VoiceCommandButton } from '../components/VoiceFormAssistant';
 import api from '../api/axios';
 import { getErrorMessage } from '../utils/format';
 
@@ -41,6 +43,7 @@ export default function AppLayout() {
   const notificationMenuRef = useRef(null);
   const profileMenuRef = useRef(null);
   const businessMenuRef = useRef(null);
+  const voiceCommandHandlerRef = useRef(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [businessMenuOpen, setBusinessMenuOpen] = useState(false);
   const [switchingId, setSwitchingId] = useState(null);
@@ -51,6 +54,25 @@ export default function AppLayout() {
   const [notificationsLoading, setNotificationsLoading] = useState(false);
   const [notificationError, setNotificationError] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
+  const registerVoiceCommandHandler = useCallback((handler, commandContext = null) => {
+    const registration = { handler, commandContext };
+    voiceCommandHandlerRef.current = registration;
+    return () => {
+      if (voiceCommandHandlerRef.current === registration) voiceCommandHandlerRef.current = null;
+    };
+  }, []);
+  const getVoiceCommandContext = useCallback(
+    () => voiceCommandHandlerRef.current?.commandContext || null,
+    [],
+  );
+  const dispatchVoiceCommand = useCallback((intent) => {
+    if (intent.intent === 'logout') {
+      logout().finally(() => navigate('/login', { replace: true }));
+      return true;
+    }
+    if (!voiceCommandHandlerRef.current) return false;
+    return voiceCommandHandlerRef.current.handler(intent) !== false;
+  }, [logout, navigate]);
   const userLabel = user?.name || user?.username || 'Account';
   const initials = userLabel.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase();
   const loadNotifications = async (showError = false) => {
@@ -158,6 +180,7 @@ export default function AppLayout() {
   };
 
   return (
+    <VoiceCommandContext.Provider value={registerVoiceCommandHandler}>
     <div className="business-shell">
       {sidebarOpen && <button className="mobile-sidebar-backdrop" onClick={() => setSidebarOpen(false)} aria-label="Close navigation" />}
 
@@ -258,6 +281,7 @@ export default function AppLayout() {
             )}
           </div>
           <div className="topbar-actions">
+            <VoiceCommandButton label="Voice" variant="header" onCommand={dispatchVoiceCommand} getCommandContext={getVoiceCommandContext} />
             <div className="notification-menu-wrap" ref={notificationMenuRef}>
               <button
                 type="button"
@@ -345,5 +369,6 @@ export default function AppLayout() {
         </main>
       </div>
     </div>
+    </VoiceCommandContext.Provider>
   );
 }

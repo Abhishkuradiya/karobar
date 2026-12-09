@@ -123,6 +123,7 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
               <span className="eyebrow">{expense ? 'UPDATE YOUR BOOKS' : 'RECORD A BUSINESS COST'}</span>
               <h2 id="expense-drawer-title">{expense ? 'Edit expense' : 'New expense'}</h2>
               <p>Choose a category, enter the amount and payment details.</p>
+              {expense?.expense_number && <div className="record-reference" aria-label="Expense number"><span>Expense number</span><strong>{expense.expense_number}</strong></div>}
             </div>
             <button type="button" className="icon-button" onClick={onClose} aria-label="Close expense form" disabled={saving}>
               <i className="bx bx-x" />
@@ -143,12 +144,13 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
 
             <div className="field-label">
               <span>Category <span className="required-mark">*</span></span>
-              <div className="expense-category-options" role="group" aria-label="Expense category">
+              <div className="expense-category-options" role="group" aria-label="Expense category" data-voice-field="category">
                 {quickExpenseCategories.map((category) => (
                   <button
                     type="button"
                     key={category.value}
                     className={`expense-category-chip${form.category === category.value ? ' is-selected' : ''}`}
+                    data-voice-value={category.value}
                     aria-pressed={form.category === category.value}
                     onClick={() => setCategory(category.value)}
                   >
@@ -161,6 +163,8 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
                 value={isQuickCategory ? '' : form.category}
                 onChange={(event) => event.target.value && setCategory(event.target.value)}
                 aria-label="More expense categories"
+                data-voice-field="category"
+                data-voice-field-label="Expense category"
               >
                 <option value="">More categories…</option>
                 {moreExpenseCategories.map((category) => <option key={category.value} value={category.value}>{category.label}</option>)}
@@ -211,7 +215,7 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
               <strong>{formatMoney(total)}</strong>
             </div>
 
-            <fieldset className="expense-payment-fieldset">
+            <fieldset className="expense-payment-fieldset" data-voice-field="payment_method">
               <legend>Paid by</legend>
               <div className="expense-payment-options">
                 {paymentOptions.map((option) => (
@@ -219,6 +223,7 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
                     type="button"
                     key={option.value}
                     className={`expense-payment-chip${form.payment_method === option.value ? ' is-selected' : ''}`}
+                    data-voice-value={option.value}
                     aria-pressed={form.payment_method === option.value}
                     onClick={() => setForm((current) => ({ ...current, payment_method: option.value }))}
                   >

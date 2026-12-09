@@ -1,13 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { useLocation } from 'react-router-dom';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useLocation, useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { formatMoney, getErrorMessage } from '../utils/format';
 import PaginationControls from '../components/PaginationControls';
 import './inventory-banking-invoices.css';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
-import VoiceFormAssistant, { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import VoiceFormAssistant from '../components/VoiceFormAssistant';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { matchesVoiceReference } from '../utils/voiceReferences';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const gstRates = ['0', '0.25', '3', '5', '12', '18', '28', '40'];
 const emptyProduct = () => ({
@@ -26,6 +29,7 @@ const tabs = [
 export default function InventoryPage({ initialTab = 'products' }) {
   const { confirm } = useFeedback();
   const { pathname } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const routeTab = pathname === '/inventory/reorder' ? 'reorder' : pathname === '/inventory/expiry' ? 'expiring' : initialTab;
   const [tab, setTab] = useState(routeTab);
   const [products, setProducts] = useState([]);
@@ -97,6 +101,14 @@ export default function InventoryPage({ initialTab = 'products' }) {
     setError('');
   };
 
+  useEffect(() => {
+    const voice = searchParams.get('voice');
+    if (voice === 'new') openNewProduct();
+    else if (voice === 'category') { setCategoryModal(true); setError(''); }
+    else return;
+    setSearchParams({}, { replace: true });
+  }, [searchParams, setSearchParams]);
+
   const openEditProduct = (product) => {
     setProductForm({
       name: product.name || '', sku: product.sku || '', barcode: product.barcode || '',
@@ -112,17 +124,45 @@ export default function InventoryPage({ initialTab = 'products' }) {
     setError('');
   };
 
-  const handleVoiceCommand = (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-inventory') { setTab('products'); return; }
-    if (intent.type === 'new-product') { openNewProduct(); return; }
-    if (intent.type === 'edit-product') {
-      const reference = intent.reference.toLowerCase();
-      const match = products.find((product) => product.name.toLowerCase().includes(reference) || product.sku?.toLowerCase() === reference);
-      if (match) openEditProduct(match);
-      else setError(`Product “${intent.reference}” was not found on this page.`);
+  const handleVoiceCommand = (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent);
+      if (!command) {
+        setError('I could not match that request to product name, SKU, barcode, or HSN/SAC.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setSearch(command.search);
+      if (command.clear) setCategoryFilter('');
+      return;
+    }
+    if (intent.intent === 'view-inventory') { setTab('products'); return; }
+    if (intent.intent === 'new-category') { setCategoryModal(true); setError(''); return; }
+    if (intent.intent === 'new-product') { openNewProduct(); return; }
+    if (intent.intent === 'edit-product') {
+      const reference = String(intent.reference || '').trim().toLowerCase();
+      if (!reference) {
+        setError('Please say the product name or SKU to edit.');
+        return;
+      }
+      api.get('/inventory/products', { params: { search: intent.reference, per_page: 50 } })
+        .then((response) => {
+          const match = response.data.data?.find((product) => product.name.toLowerCase().includes(reference)
+            || matchesVoiceReference(product.sku, intent.reference)
+            || matchesVoiceReference(product.barcode, intent.reference));
+          if (match) openEditProduct(match);
+          else setError(`Product “${intent.reference}” was not found in this business.`);
+        })
+        .catch((requestError) => setError(getErrorMessage(requestError, 'Could not find that product.')));
     }
   };
+  const voiceSearchContext = useMemo(
+    () => (tab === 'products' ? voiceSearchContexts.products : null),
+    [tab],
+  );
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);
 
   const saveProduct = async (event) => {
     event.preventDefault();
@@ -223,7 +263,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
           <h1>Inventory</h1>
           <p>Keep product details, on-hand quantities and reorder needs up to date.</p>
         </div>
-        {tab === 'products' && <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button></div>}
+        <div className="page-actions">{tab === 'products' && <button className="btn btn-primary" type="button" onClick={openNewProduct}><i className="bx bx-plus me-1" /> Add product</button>}</div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
@@ -235,7 +275,7 @@ export default function InventoryPage({ initialTab = 'products' }) {
             <i className={`bx ${item.icon}`} /> {item.label}
           </button>
         ))}
-        <div className="page-actions"><VoiceCommandButton onCommand={(text) => { if (getVoiceIntent(text).type === 'category') { setCategoryModal(true); setError(''); } }} /><button type="button" className="inventory-category-button" onClick={() => { setCategoryModal(true); setError(''); }}>
+        <div className="page-actions"><button type="button" className="inventory-category-button" onClick={() => { setCategoryModal(true); setError(''); }}>
           <i className="bx bx-category" /> Categories
         </button></div>
       </div>

@@ -5,8 +5,10 @@ import MessageBanner from '../components/MessageBanner';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
-import { VoiceCommandButton } from '../components/VoiceFormAssistant';
-import { getVoiceIntent } from '../utils/voiceCommands';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { matchesVoiceReference } from '../utils/voiceReferences';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 
 const emptyMeta = { current_page: 1, last_page: 1, total: 0 };
 const paymentLabels = {
@@ -23,7 +25,7 @@ export default function PurchasesPage() {
   const navigate = useNavigate();
   const [purchases, setPurchases] = useState([]);
   const [meta, setMeta] = useState(emptyMeta);
-  const [filters, setFilters] = useState({ searchInput: '', search: '', fromInput: '', toInput: '', from: '', to: '' });
+  const [filters, setFilters] = useState({ searchInput: '', search: '', fromInput: '', toInput: '', from: '', to: '', payment_method: '' });
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -39,10 +41,11 @@ export default function PurchasesPage() {
       from: filters.from || undefined,
       to: filters.to || undefined,
       search: filters.search || undefined,
+      payment_method: filters.payment_method || undefined,
       page,
       per_page: 15,
     },
-  }), [filters.from, filters.to, page]);
+  }), [filters.from, filters.payment_method, filters.to, filters.search, page]);
 
   const applyPurchaseResponse = (response) => {
     setPurchases(response.data.data);
@@ -115,24 +118,41 @@ export default function PurchasesPage() {
     }
   };
 
-  const handleVoiceCommand = async (transcript) => {
-    const intent = getVoiceIntent(transcript);
-    if (intent.type === 'view-purchases') {
+  const handleVoiceCommand = async (intent) => {
+    if (intent.intent === 'search-current-page') {
+      const command = readVoiceSearchCommand(intent, ['payment_method']);
+      if (!command) {
+        setError('I could not match that request to the purchases register search fields.');
+        return;
+      }
+      setLoading(true);
+      setError('');
+      setPage(1);
+      setFilters((current) => ({
+        ...current,
+        searchInput: command.search,
+        search: command.search,
+        payment_method: command.filters.payment_method || '',
+        ...(command.clear ? { fromInput: '', toInput: '', from: '', to: '' } : {}),
+      }));
+      return;
+    }
+    if (intent.intent === 'view-purchases') {
       navigate('/purchases');
       return;
     }
-    if (intent.type === 'new-purchase') {
+    if (intent.intent === 'new-purchase') {
       navigate('/purchases/new');
       return;
     }
-    if (intent.type !== 'edit-purchase') return;
+    if (intent.intent !== 'edit-purchase') return;
     if (!intent.reference) {
       setError('Please say the purchase number, for example “edit purchase PUR0001”.');
       return;
     }
     try {
       const response = await api.get('/purchases', { params: { search: intent.reference, per_page: 50 } });
-      const match = response.data.data?.find((purchase) => String(purchase.purchase_number).toUpperCase() === intent.reference);
+      const match = response.data.data?.find((purchase) => matchesVoiceReference(purchase.purchase_number, intent.reference));
       if (!match) {
         setError(`Purchase ${intent.reference} was not found in this business.`);
         return;
@@ -142,6 +162,7 @@ export default function PurchasesPage() {
       setError(getErrorMessage(requestError, 'Could not find that purchase.'));
     }
   };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.purchases);
 
   return (
     <section className="page-stack">
@@ -151,7 +172,7 @@ export default function PurchasesPage() {
           <h1>Purchases</h1>
           <p>Record supplier bills and keep GST, payments and payables in sync.</p>
         </div>
-        <div className="page-actions"><VoiceCommandButton onCommand={handleVoiceCommand} /><Link className="btn btn-primary" to="/purchases/new"><i className="bx bx-plus me-1" /> New purchase</Link></div>
+        <div className="page-actions"><Link className="btn btn-primary" to="/purchases/new"><i className="bx bx-plus me-1" /> New purchase</Link></div>
       </div>
 
       <MessageBanner message={notice} onDismiss={() => setNotice('')} />
@@ -171,6 +192,13 @@ export default function PurchasesPage() {
             <span>To</span>
             <input aria-label="To date" type="date" name="toInput" value={filters.toInput} onChange={updateFilter} />
           </label>
+          <label className="compact-field">
+            <span>Payment</span>
+            <select aria-label="Filter purchases by payment mode" name="payment_method" value={filters.payment_method} onChange={updateFilter}>
+              <option value="">All modes</option>
+              {Object.entries(paymentLabels).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+          </label>
           <button type="submit" className="btn btn-outline-secondary btn-sm">Apply</button>
         </form>
         <span className="muted-copy">{meta.total} recorded {meta.total === 1 ? 'purchase' : 'purchases'}</span>
@@ -182,9 +210,9 @@ export default function PurchasesPage() {
         ) : purchases.length === 0 ? (
           <div className="empty-state">
             <span className="empty-state-icon"><i className="bx bx-file" /></span>
-            <h3>{filters.search || filters.from || filters.to ? 'No purchases match these filters' : 'No purchases yet'}</h3>
+            <h3>{filters.search || filters.from || filters.to || filters.payment_method ? 'No purchases match these filters' : 'No purchases yet'}</h3>
             <p>Record supplier bills — input GST and supplier balances update automatically.</p>
-            {!filters.search && !filters.from && !filters.to && <Link className="btn btn-primary" to="/purchases/new">Record your first purchase</Link>}
+            {!filters.search && !filters.from && !filters.to && !filters.payment_method && <Link className="btn btn-primary" to="/purchases/new">Record your first purchase</Link>}
           </div>
         ) : (
           <>
