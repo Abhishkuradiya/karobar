@@ -307,7 +307,7 @@ export default function PurchaseFormPage() {
                 <small className="field-hint">Choose a saved supplier before recording a credit purchase.</small>
               )}
               {form.payment_method === 'bank' && <label className="field-label bank-account-select">Bank account
-                <select required value={form.bank_account_id} onChange={(event) => setForm((current) => ({ ...current, bank_account_id: event.target.value }))}>
+                <select name="bank_account_id" data-voice-field="bank_account_id" data-voice-field-label="Bank account" required value={form.bank_account_id} onChange={(event) => setForm((current) => ({ ...current, bank_account_id: event.target.value }))}>
                   <option value="">Select a bank account</option>
                   {bankAccounts.map((account) => <option key={account.id} value={account.id}>{account.name} · {account.bank_name}{account.account_last4 ? ` ·••${account.account_last4}` : ''}</option>)}
                 </select>
@@ -355,7 +355,7 @@ export default function PurchaseFormPage() {
                 <article className="sale-item-card" key={`purchase-item-${index}`}>
                   <label className="field-label inventory-link-field">
                     Product from inventory
-                    <select value={item.product_id} onChange={(event) => selectProduct(index, event.target.value)}>
+                    <select name="product_id" data-voice-field="product_id" data-voice-field-label="Product from inventory" value={item.product_id} onChange={(event) => selectProduct(index, event.target.value)}>
                       <option value="">Free-text item</option>
                       {products.map((product) => <option key={product.id} value={product.id}>{product.name}{product.track_stock ? ` · ${Number(product.current_stock).toLocaleString()} ${product.unit_code || ''} in stock` : ' · service / untracked'}</option>)}
                     </select>

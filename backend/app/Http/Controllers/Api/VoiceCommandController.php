@@ -163,7 +163,7 @@ PROMPT;
         } elseif (preg_match('/\bINV[\s-]*([0-9]{1,8})\b/i', $transcript, $match)) {
             $invoiceReference = 'INV'.str_pad($match[1], 4, '0', STR_PAD_LEFT);
         }
-        if ($invoiceReference && preg_match('/\b(open|show|view|see|display|dekh|dekhna|dikha|dikhana|khol|kholna|देख|दिखा|दिखाना|खोल|खोलना)\b/ui', $lowerTranscript)) {
+        if ($invoiceReference && preg_match('/\b(open|show|view|see|display|preview|inspect|check|bring\s+up|dekh|dekhna|dikha|dikhana|khol|kholna|देख|दिखा|दिखाना|खोल|खोलना)\b/ui', $lowerTranscript)) {
             $intent = 'view-invoice';
             $reference = $invoiceReference;
         } elseif ($invoiceReference && preg_match('/\b(edit|update|change|modify|correct|fix|badal|badalna|sudhar|sudharna|edit करना|बदल|सुधार)\b/ui', $lowerTranscript)) {
@@ -200,6 +200,8 @@ PROMPT;
             'add-opening-balance' => 'new-opening-balance', 'create-opening-balance' => 'new-opening-balance',
             'add-scan-bill' => 'new-scan-bill', 'create-scan-bill' => 'new-scan-bill',
             'open-invoice' => 'view-invoice', 'show-invoice' => 'view-invoice',
+            'display-invoice' => 'view-invoice', 'preview-invoice' => 'view-invoice',
+            'see-invoice' => 'view-invoice', 'inspect-invoice' => 'view-invoice',
         ];
         $normalized = $aliases[$normalized] ?? $normalized;
         return in_array($normalized, $allowed, true) ? $normalized : 'unknown';
@@ -230,6 +232,23 @@ PROMPT;
         if (preg_match('/\b(?:(?:new|add|create)\s+(?:a\s+)?(?:business|busness|bussiness)|(?:business|busness|bussiness)\s+(?:form|add|create|new)|(?:business|busness|bussiness).{0,35}\bform)\b/u', $text)
             || preg_match('/(?:नया|नई)\s+(?:बिजनेस|व्यवसाय)|(?:बिजनेस|व्यवसाय)\s+फॉर्म/u', $text)) {
             return ['intent' => 'new-business', 'reference' => null, 'text' => trim($transcript)];
+        }
+
+        $viewInvoiceAction = preg_match('/\b(?:open|show|view|see|display|preview|inspect|check|bring up|dekh(?:o|na)?|dikha(?:o|na)?|dikhana|dekho|kholo|khol do)\b/u', $text);
+        $invoiceNumber = null;
+        if (preg_match('/\b(?:invoice|inv|bill)\s*(?:number|no\.?|#)?\s*(INV[\s-]*)?([0-9]{1,8})\b/i', $transcript, $match)
+            || preg_match('/\bINV[\s-]*([0-9]{1,8})\b/i', $transcript, $match)
+            || preg_match('/\b([0-9]{1,8})\s*(?:invoice|inv|bill)\b/i', $transcript, $match)) {
+            $digits = $match[2] ?? $match[1];
+            $invoiceNumber = 'INV'.str_pad(preg_replace('/\D/', '', $digits), 4, '0', STR_PAD_LEFT);
+        }
+        if ($viewInvoiceAction && $invoiceNumber) {
+            $editAction = preg_match('/\b(?:edit|update|change|modify|correct|fix|badal|badalna|sudhar|sudharna)\b/u', $text);
+            return [
+                'intent' => $editAction ? 'edit-invoice' : 'view-invoice',
+                'reference' => $invoiceNumber,
+                'text' => trim($transcript),
+            ];
         }
         $entities = [
             'dashboard' => ['new' => null, 'view' => 'dashboard', 'words' => ['dashboard', 'home page', 'home']],
@@ -276,7 +295,7 @@ PROMPT;
 
         $newRequest = preg_match('/\b(?:new|add|create|make|prepare|issue|import|form|banana|banani|banao|bharna|bharni|jodna|jod do|daalna|daal do)\b/u', $text)
             || ($entity === 'journals' && preg_match('/\bjournal\s+entry\b/u', $text));
-        $viewRequest = preg_match('/\b(?:go(?:\s+to)?|navigate(?:\s+to)?|take me to|open|show|view|list|page|dekh(?:o|na)?|dikha(?:o|na)?|dikhana|dekho|kholo|khol do)\b/u', $text);
+        $viewRequest = preg_match('/\b(?:go(?:\s+to)?|navigate(?:\s+to)?|take me to|open|show|view|see|display|preview|inspect|check|list|page|dekh(?:o|na)?|dikha(?:o|na)?|dikhana|dekho|kholo|khol do)\b/u', $text);
         $viewEntity = array_key_exists('view', $entities[$entity]) ? $entities[$entity]['view'] : $entity;
         $intent = $newRequest && $entities[$entity]['new']
             ? 'new-'.$entities[$entity]['new']

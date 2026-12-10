@@ -167,10 +167,56 @@ class AiAccountantValidationTest extends TestCase
         Http::assertSent(fn ($request) => $request['model'] === 'configured-test-model'
             && str_contains($request['system'], 'For email fields')
             && str_contains($request['system'], 'For GSTIN fields')
+            && str_contains($request['system'], 'For sale and purchase forms')
             && str_contains($request['system'], 'field order alone is not enough')
             && str_contains($request['system'], '15-character GSTIN')
             && str_contains($request['messages'][0]['content'], '"context":"Expense details"')
             && str_contains($request['messages'][0]['content'], '"group":"expense_main"'));
+    }
+
+    public function test_voice_form_mapping_accepts_large_inventory_option_lists(): void
+    {
+        $user = User::factory()->create([
+            'username' => 'voice-many-options-owner',
+            'email' => 'voice-many-options-owner@example.test',
+        ]);
+        $business = $user->businesses()->create([
+            'name' => 'Voice many options business',
+            'gst_registration_type' => 'not_registered',
+            'business_type' => 'retail_shop',
+            'language' => 'en',
+        ]);
+        $user->forceFill(['active_business_id' => $business->id])->save();
+        Sanctum::actingAs($user);
+
+        AiAccountantSetting::create([
+            'provider' => 'omegaplus',
+            'api_key' => 'local-test-api-key',
+            'base_url' => 'https://api.omegaplusapi.com',
+            'model' => 'configured-test-model',
+            'temperature' => 0.7,
+            'max_tokens' => 2048,
+        ]);
+        Http::fake([
+            'api.omegaplusapi.com/v1/messages' => Http::response([
+                'content' => [[
+                    'type' => 'text',
+                    'text' => '{"values":{"field_0":"105"}}',
+                ]],
+            ]),
+        ]);
+
+        $options = collect(range(1, 120))->map(fn (int $i) => [
+            'value' => (string) $i,
+            'label' => "Product {$i} · 10 pcs in stock",
+        ])->all();
+
+        $this->postJson('/api/ai-accountant/voice-fill', [
+            'transcript' => 'Product 105 quantity 2',
+            'fields' => [
+                ['key' => 'field_0', 'name' => 'product_id', 'label' => 'Product from inventory', 'type' => 'select', 'group' => 'line_item_1', 'options' => $options],
+            ],
+        ])->assertOk()->assertExactJson(['values' => ['field_0' => '105']]);
     }
 
     public function test_voice_navigation_uses_the_configured_model(): void
@@ -269,6 +315,11 @@ class AiAccountantValidationTest extends TestCase
             'delete invoice INV0001' => 'unsupported-destructive-action',
             'remove customer Amit' => 'unsupported-destructive-action',
             'open invoice INV0001' => 'view-invoice',
+            'show invoice INV0002' => 'view-invoice',
+            'view invoice 27' => 'view-invoice',
+            'display invoice INV0003' => 'view-invoice',
+            'preview bill 44' => 'view-invoice',
+            '27 invoice dikhao' => 'view-invoice',
         ] as $transcript => $intent) {
             $this->postJson('/api/voice/command', ['transcript' => $transcript])
                 ->assertOk()

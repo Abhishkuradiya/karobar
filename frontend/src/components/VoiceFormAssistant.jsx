@@ -3,8 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { mapVoiceFormFields } from '../api/voiceForm';
 import { resolveVoiceCommand } from '../api/voiceCommand';
 import { createBrowserSpeechRecognition } from '../utils/browserSpeechRecognition';
-import { extractSpokenContactValues, isEmailField, isGstinField, normalizeSpokenEmail, normalizeSpokenGstin } from '../utils/voiceFieldValues';
-import { extractExplicitVoiceValues, normalizeVoiceItemDescription } from '../utils/voiceFormMapping';
+import { applyVoiceFieldEdit, extractSpokenContactValues, isEmailField, isGstinField, isUdyamField, normalizeSpokenEmail, normalizeSpokenGstinForFill, normalizeSpokenIfsc, normalizeSpokenDigits, normalizeSpokenUpi, normalizeSpokenUdyam } from '../utils/voiceFieldValues';
+import { extractExplicitVoiceValues, extractSpokenLineItems, matchSelectOptionValue, mergeVoiceFormValues, normalizeSpokenDate, normalizeVoiceItemDescription } from '../utils/voiceFormMapping';
 import { voiceCommandRoutes } from '../utils/voiceCommandRoutes';
 
 const voiceRecordRoutes = {
@@ -39,8 +39,13 @@ function writeValue(element, value) {
     return false;
   }
   if (element.type === 'checkbox') {
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'checked')?.set;
-    setter?.call(element, value);
+    const desired = Boolean(value);
+    if (Boolean(element.checked) !== desired) {
+      if (element.disabled) return false;
+      // React handles controlled checkboxes via click events rather than synthetic change events.
+      element.click();
+    }
+    return true;
   } else {
     const prototype = element instanceof HTMLSelectElement ? HTMLSelectElement.prototype : element instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(prototype, 'value')?.set;
@@ -63,9 +68,17 @@ function findAssociatedChoiceSelect(element) {
     .find((select) => select.dataset.voiceField === element.dataset.voiceField) || null;
 }
 
+function getCleanLabelText(labelElement) {
+  if (!labelElement) return '';
+  const clone = labelElement.cloneNode(true);
+  clone.querySelectorAll('select, input, textarea, [role="group"], .field-hint, .required-mark').forEach((node) => node.remove());
+  return clone.textContent.replace(/\s+/g, ' ').trim();
+}
+
 function getFieldLabel(element) {
   const legend = element.matches?.('fieldset') ? element.querySelector('legend')?.textContent : '';
-  return (element.dataset.voiceFieldLabel || element.getAttribute('aria-label') || legend || element.labels?.[0]?.textContent || element.closest('label')?.textContent || element.placeholder || element.name || element.id || '')
+  const labelText = getCleanLabelText(element.labels?.[0] || element.closest('label'));
+  return (element.dataset.voiceFieldLabel || element.getAttribute('aria-label') || legend || labelText || element.placeholder || element.name || element.id || '')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 180);
@@ -104,6 +117,7 @@ function getFieldContext(element) {
     : '';
   return { group: '', context: sectionTitle || dialogTitle || '' };
 }
+
 
 function getFormFields(controls) {
   return controls.map((element, index) => {
@@ -148,11 +162,10 @@ function safeFieldValue(element, value, field) {
     if (!String(value).trim()) return null;
     const options = choiceButtons.length
       ? field.options
-      : Array.from(element.options).map((option) => ({ value: option.value, label: option.text.trim() }));
-    const match = options.find((option) =>
-      String(option.value) === String(value)
-      || option.label.toLocaleLowerCase() === String(value).trim().toLocaleLowerCase());
-    return match ? match.value : null;
+      : Array.from(element.options)
+        .filter((option) => String(option.value).trim() !== '')
+        .map((option) => ({ value: option.value, label: option.text.trim() }));
+    return matchSelectOptionValue(options, value, field);
   }
   if (element.type === 'checkbox') {
     if (typeof value === 'boolean') return value;
@@ -166,8 +179,25 @@ function safeFieldValue(element, value, field) {
     return email;
   }
   if (isGstinField(field)) {
-    const gstin = normalizeSpokenGstin(value);
-    return gstin && (element.maxLength < 0 || gstin.length <= element.maxLength) ? gstin : null;
+    const gstin = normalizeSpokenGstinForFill(value);
+    return gstin ? gstin.toUpperCase() : null;
+  }
+  if (isUdyamField(field)) {
+    const udyam = normalizeSpokenUdyam(value);
+    return udyam && (element.maxLength < 0 || udyam.length <= element.maxLength) ? udyam : null;
+  }
+  const fieldDescription = `${field.name || ''} ${field.label || ''}`.toLowerCase();
+  if (/\b(?:account_number|account number)\b/i.test(fieldDescription)) {
+    const accountNumber = normalizeSpokenDigits(value);
+    return /^\d{4,40}$/.test(accountNumber) ? accountNumber : null;
+  }
+  if (/\b(?:ifsc|ifsc code)\b/i.test(fieldDescription)) {
+    const ifsc = normalizeSpokenIfsc(value);
+    return /^[A-Z]{4}0[A-Z0-9]{6}$/.test(ifsc) ? ifsc : null;
+  }
+  if (/\b(?:upi_id|upi id|upi)\b/i.test(fieldDescription)) {
+    const upi = normalizeSpokenUpi(value);
+    return /^[A-Za-z0-9._-]+@[A-Za-z0-9.-]+$/.test(upi) ? upi : null;
   }
   if (element.type === 'number') {
     const number = Number(value);
@@ -177,9 +207,7 @@ function safeFieldValue(element, value, field) {
     return String(value);
   }
   if (element.type === 'date') {
-    const date = String(value);
-    const parsedDate = new Date(`${date}T00:00:00`);
-    return /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsedDate.getTime()) && parsedDate.toISOString().slice(0, 10) === date ? date : null;
+    return normalizeSpokenDate(value);
   }
   if (typeof value !== 'string' && typeof value !== 'number') return null;
   let text = String(value).trim();
@@ -215,6 +243,115 @@ export default function VoiceFormAssistant({ formRef, formSelector, label = 'Fil
       recognitionInstanceRef.current = null;
     };
   }, []);
+
+  const fillForm = async (form, rawTranscript) => {
+    const finalTranscript = String(rawTranscript || '').trim();
+    if (!finalTranscript) { setMessage('No speech was detected. Please try again.'); return; }
+    if (!form) { setMessage('This form is not available.'); return; }
+    setProcessing(true);
+    setMessage('Matching your words to the form fields…');
+    try {
+      const spokenLineItems = extractSpokenLineItems(finalTranscript);
+      if (spokenLineItems.length > 1) {
+        const addItemButton = form.querySelector('.add-item-button');
+        const existingItemCards = form.querySelectorAll('.sale-item-card').length;
+        for (let index = existingItemCards; index < spokenLineItems.length; index += 1) {
+          addItemButton?.click();
+        }
+        if (addItemButton && spokenLineItems.length > existingItemCards) {
+          await new Promise((resolve) => {
+            const started = Date.now();
+            const waitForRows = () => {
+              const rowCount = form.querySelectorAll('.sale-item-card').length;
+              if (rowCount >= spokenLineItems.length || Date.now() - started > 1200) {
+                resolve();
+                return;
+              }
+              window.setTimeout(waitForRows, 25);
+            };
+            waitForRows();
+          });
+          const updatedControls = getFillableControls(form);
+          formFieldsRef.current = getFormFields(updatedControls);
+          formControlsRef.current = updatedControls;
+        }
+      }
+
+      const modelValues = await mapVoiceFormFields(finalTranscript, formFieldsRef.current);
+      const values = mergeVoiceFormValues({
+        fields: formFieldsRef.current,
+        modelValues,
+        explicitValues: extractExplicitVoiceValues(finalTranscript, formFieldsRef.current),
+        contactValues: extractSpokenContactValues(finalTranscript, formFieldsRef.current),
+        spokenLineItems,
+      });
+
+      const emailField = formFieldsRef.current.find((field) => isEmailField(field));
+      const spokenEmail = emailField ? values[emailField.key] : '';
+      if (spokenEmail) {
+        const hasExplicitName = /\b(?:customer\s+name|supplier\s+name|contact\s+name|name)\s*(?:is|:|=|hai)?\s*[A-Za-z]/i.test(finalTranscript);
+        formFieldsRef.current.forEach((field) => {
+          const fieldDescription = `${field.name || ''} ${field.label || ''}`.toLowerCase();
+          const nameField = /\b(?:name|customer name|supplier name|contact name)\b/.test(fieldDescription);
+          if (nameField && !hasExplicitName) delete values[field.key];
+          if (nameField && values[field.key]) {
+            const nameValue = String(values[field.key]).trim();
+            if (nameValue.includes('@') || nameValue.includes('dot') || nameValue.includes('gmail')) delete values[field.key];
+          }
+        });
+      }
+      formFieldsRef.current.forEach((field, fieldIndex) => {
+        const element = formControlsRef.current[fieldIndex];
+        if (!element || element.value === undefined) return;
+        if (['date', 'select', 'checkbox'].includes(field.type)) return;
+        const editedValue = applyVoiceFieldEdit(finalTranscript, field, element.value);
+        if (editedValue !== null) values[field.key] = editedValue;
+      });
+
+      if (!mountedRef.current) return;
+      let filled = 0;
+      const firstPassElements = new Set(formControlsRef.current);
+      formFieldsRef.current.forEach((field, index) => {
+        if (!Object.hasOwn(values, field.key)) return;
+        const element = formControlsRef.current[index];
+        if (!element?.isConnected || !form.contains(element)) return;
+        const value = safeFieldValue(element, values[field.key], field);
+        if (value === null) return;
+        if (writeValue(element, value)) filled += 1;
+      });
+
+      // Second pass for conditionally rendered fields (e.g. bank_account_id, batch_number, expiry_date)
+      await new Promise((resolve) => window.setTimeout(resolve, 40));
+      if (!mountedRef.current) return;
+      const nextControls = getFillableControls(form);
+      const newControls = nextControls.filter((control) => !firstPassElements.has(control));
+      if (newControls.length > 0) {
+        const nextFields = getFormFields(nextControls);
+        const newFields = nextFields.filter((_, idx) => !firstPassElements.has(nextControls[idx]));
+        const conditionalValues = mergeVoiceFormValues({
+          fields: nextFields,
+          modelValues: {},
+          explicitValues: extractExplicitVoiceValues(finalTranscript, nextFields),
+          contactValues: {},
+          spokenLineItems,
+        });
+        newFields.forEach((field) => {
+          const controlIndex = nextControls.findIndex((_, idx) => nextFields[idx].key === field.key);
+          const element = nextControls[controlIndex];
+          if (!element?.isConnected || !form.contains(element) || !Object.hasOwn(conditionalValues, field.key)) return;
+          const value = safeFieldValue(element, conditionalValues[field.key], field);
+          if (value === null) return;
+          if (writeValue(element, value)) filled += 1;
+        });
+      }
+
+      setMessage(filled ? `Filled ${filled} field${filled === 1 ? '' : 's'}. Review everything before saving.` : 'I could not confidently match those details to this form. Try giving one detail at a time.');
+    } catch (error) {
+      if (mountedRef.current) setMessage(error?.response?.data?.message || 'AI form filling is unavailable. Please try again or type instead.');
+    } finally {
+      if (mountedRef.current) setProcessing(false);
+    }
+  };
 
   const start = () => {
     if (recognitionRef.current || listening || stopping) {
@@ -304,32 +441,7 @@ export default function VoiceFormAssistant({ formRef, formSelector, label = 'Fil
         const finalTranscript = [sessionTranscriptRef.current, segment].filter(Boolean).join(' ').trim();
         sessionTranscriptRef.current = '';
         transcriptRef.current = '';
-        if (!finalTranscript) { setMessage('No speech was detected. Please try again.'); return; }
-        setProcessing(true);
-        setMessage('Matching your words to the form fields…');
-        try {
-          const modelValues = await mapVoiceFormFields(finalTranscript, formFieldsRef.current);
-          const values = {
-            ...modelValues,
-            ...extractExplicitVoiceValues(finalTranscript, formFieldsRef.current),
-            ...extractSpokenContactValues(finalTranscript, formFieldsRef.current),
-          };
-          if (!mountedRef.current) return;
-          let filled = 0;
-          formFieldsRef.current.forEach((field, index) => {
-            if (!Object.hasOwn(values, field.key)) return;
-            const element = formControlsRef.current[index];
-            if (!element?.isConnected || !form.contains(element)) return;
-            const value = safeFieldValue(element, values[field.key], field);
-            if (value === null) return;
-            if (writeValue(element, value)) filled += 1;
-          });
-          setMessage(filled ? `Filled ${filled} field${filled === 1 ? '' : 's'}. Review everything before saving.` : 'I could not confidently match those details to this form. Try giving one detail at a time.');
-        } catch (error) {
-          if (mountedRef.current) setMessage(error?.response?.data?.message || 'AI form filling is unavailable. Please try again or type instead.');
-        } finally {
-          if (mountedRef.current) setProcessing(false);
-        }
+        await fillForm(form, finalTranscript);
       },
     });
     if (!recognition) { setMessage('Voice input requires a supported browser such as Chrome or Edge. Please type instead.'); return; }
@@ -338,7 +450,23 @@ export default function VoiceFormAssistant({ formRef, formSelector, label = 'Fil
     try { recognition.start(); setListening(true); setStopping(false); setMessage('Listening…'); }
     catch { recognitionRef.current = null; recognitionInstanceRef.current = null; setListening(false); setStopping(false); setMessage('Could not start voice input. Please try again.'); }
   };
-  const review = () => { const form = formRef?.current || (formSelector ? document.querySelector(formSelector) : null); setMessage(form?.reportValidity() ? 'All required fields look valid. Review the totals, then save.' : 'Please complete the highlighted required fields before saving.'); };
+  const review = () => {
+    const form = formRef?.current || (formSelector ? document.querySelector(formSelector) : null);
+    if (!form) {
+      setMessage('This form is not available.');
+      return;
+    }
+    form.querySelectorAll('input[name="gstin"]').forEach((gstinInput) => {
+      gstinInput.setCustomValidity('');
+      const gstin = gstinInput.value.trim().toUpperCase();
+      if (gstin && !/^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]$/.test(gstin)) {
+        gstinInput.setCustomValidity('Enter a valid 15-character GSTIN. Use this format: 27AAPFU0939F1ZV.');
+      }
+    });
+    setMessage(form.reportValidity()
+      ? 'All required fields look valid. Review the totals, then save.'
+      : 'Please complete or correct the highlighted fields before saving.');
+  };
   return <div className="voice-form-assistant"><button type="button" className={`voice-form-button${listening || stopping ? ' is-listening' : ''}`} onClick={start} aria-pressed={listening || stopping} aria-label={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening and fill form' : processing ? 'Filling form' : label} title={stopping ? 'Retry stopping microphone' : listening ? 'Stop listening and fill form' : processing ? 'Filling form' : label} disabled={processing}><i className={`bx ${processing || stopping ? 'bx-loader-alt bx-spin' : listening ? 'bx-stop-circle' : 'bx-microphone'}`} /> {stopping ? 'Stopping microphone…' : listening ? 'Stop listening' : processing ? 'Filling form…' : label}</button><button type="button" className="voice-review-button" onClick={review}>Review form</button><small aria-live="polite">{message}</small></div>;
 }
 

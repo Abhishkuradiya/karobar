@@ -299,7 +299,15 @@ export default function SettingsPage() {
               {businessForm.gst_registration_type !== 'not_registered' && (
                 <label className="settings-field">
                   <span>GSTIN <b>*</b></span>
-                  <input required name="gstin" maxLength="15" value={businessForm.gstin} onChange={changeBusinessField} />
+                  <input
+                    required
+                    name="gstin"
+                    value={businessForm.gstin}
+                    onChange={changeBusinessField}
+                    pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
+                    title="Enter a valid 15-character GSTIN."
+                    autoCapitalize="characters"
+                  />
                 </label>
               )}
               {businessForm.gst_registration_type === 'regular' && (

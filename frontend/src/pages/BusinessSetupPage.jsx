@@ -159,7 +159,6 @@ export default function BusinessSetupPage() {
                   name="gstin"
                   value={form.gstin}
                   onChange={updateField}
-                  maxLength={15}
                   pattern="[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]"
                   title="Enter a valid 15-character GSTIN."
                   placeholder="15-character GSTIN"
