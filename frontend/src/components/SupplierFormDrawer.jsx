@@ -26,8 +26,8 @@ function createForm(supplier) {
   };
 }
 
-export default function SupplierFormDrawer({ supplier, onClose, onSaved }) {
-  const [form, setForm] = useState(() => createForm(supplier));
+export default function SupplierFormDrawer({ supplier, initialValues, onClose, onSaved }) {
+  const [form, setForm] = useState(() => createForm(supplier || initialValues));
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const supplierFormRef = useRef(null);
@@ -79,9 +79,9 @@ export default function SupplierFormDrawer({ supplier, onClose, onSaved }) {
           <VoiceFormAssistant formRef={supplierFormRef} />
           <div className="drawer-heading">
             <div>
-              <span className="eyebrow">{supplier ? 'SUPPLIER DETAILS' : 'NEW SUPPLIER'}</span>
-              <h2 id="supplier-drawer-title">{supplier ? 'Edit supplier' : 'New supplier'}</h2>
-              <p>Only the name is required. GSTIN is used to classify GST on purchases.</p>
+              <span className="eyebrow">{supplier ? 'SUPPLIER DETAILS' : initialValues ? 'EXTRACTED SUPPLIER DETAILS' : 'NEW SUPPLIER'}</span>
+              <h2 id="supplier-drawer-title">{supplier ? 'Edit supplier' : initialValues ? 'Review & add supplier' : 'New supplier'}</h2>
+              <p>{initialValues ? 'Verify or update the OCR-extracted supplier details before saving.' : 'Only the name is required. GSTIN is used to classify GST on purchases.'}</p>
             </div>
             <button type="button" className="icon-button" onClick={onClose} aria-label="Close supplier form">
               <i className="bx bx-x" />
@@ -165,7 +165,7 @@ export default function SupplierFormDrawer({ supplier, onClose, onSaved }) {
           <div className="drawer-footer">
             <button type="button" className="btn btn-outline-secondary" onClick={onClose} disabled={saving}>Cancel</button>
             <button type="submit" className="btn btn-primary" disabled={saving}>
-              {saving ? 'Saving…' : supplier ? 'Save changes' : 'Add supplier'}
+              {saving ? 'Saving…' : supplier ? 'Save changes' : initialValues ? 'Save supplier' : 'Add supplier'}
             </button>
           </div>
         </form>

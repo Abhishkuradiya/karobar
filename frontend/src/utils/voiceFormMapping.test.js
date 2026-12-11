@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { extractExplicitVoiceValues, extractSpokenLineItems, matchSelectOptionValue, mergeVoiceFormValues, normalizeSpokenDate, normalizeVoiceItemDescription } from './voiceFormMapping.js';
+import { extractExplicitVoiceValues, extractSpokenLineItems, matchSelectOptionValue, mergeVoiceFormValues, normalizeSpokenDate, normalizeSpokenIndianState, normalizeVoiceItemDescription } from './voiceFormMapping.js';
 
 test('extracts explicitly labelled values without assigning numbers by field order', () => {
   const fields = [
@@ -488,4 +488,39 @@ test('extracts spoken date after notes clause and STT sel ki date hamari phrasin
   ];
   const expiryExplicit = extractExplicitVoiceValues('expiry date hai 14 December 2026', expiryFields);
   assert.equal(expiryExplicit.opening_expiry_date, '2026-12-14');
+});
+
+test('does not overwrite business name when only legal name is spoken and cleans state text fields', () => {
+  const settingsFields = [
+    { key: 'name', name: 'name', label: 'Business name *', type: 'text' },
+    { key: 'legal_name', name: 'legal_name', label: 'Legal name', type: 'text' },
+    { key: 'address', name: 'address', label: 'Address', type: 'text' },
+    { key: 'city', name: 'city', label: 'City', type: 'text' },
+    { key: 'state', name: 'state', label: 'State *', type: 'text' },
+    { key: 'postal_code', name: 'postal_code', label: 'PIN code', type: 'text' },
+    { key: 'phone', name: 'phone', label: 'Business phone', type: 'tel' },
+  ];
+
+  const transcript = 'Legal name Abhishek address B Block Mangolpur New Delhi city New Delhi state kardo Delhi pin code 110083 business phone 8588908933';
+  const explicit = extractExplicitVoiceValues(transcript, settingsFields);
+
+  assert.equal(explicit.name, undefined);
+  assert.equal(explicit.legal_name, 'Abhishek');
+  assert.equal(explicit.city, 'New Delhi');
+  assert.equal(explicit.state, 'Delhi');
+  assert.equal(explicit.postal_code, '110083');
+  assert.equal(explicit.phone, '8588908933');
+
+  const merged = mergeVoiceFormValues({
+    fields: settingsFields,
+    modelValues: { name: 'Abhishek', legal_name: 'Abhishek', state: 'kardo Delhi pin code 110083' },
+    explicitValues: explicit,
+    contactValues: {},
+    spokenLineItems: [],
+  });
+
+  assert.equal(merged.name, undefined);
+  assert.equal(merged.legal_name, 'Abhishek');
+  assert.equal(merged.state, 'Delhi');
+  assert.equal(normalizeSpokenIndianState('kardo Uttar Pradesh pin code 201301'), 'Uttar Pradesh');
 });

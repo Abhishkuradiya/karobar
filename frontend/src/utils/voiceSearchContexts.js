@@ -85,6 +85,22 @@ export const voiceSearchContexts = {
     searchable_fields: ['entry description', 'record type'],
     filters: [...dateRangeFilters],
   },
+  scanBills: {
+    page: 'scan-bills',
+    label: 'Scanned bills',
+    searchable_fields: ['vendor name', 'bill number', 'file name', 'notes'],
+    filters: [
+      { field: 'status', label: 'bill status', options: ['all', 'needs_review', 'recorded'] },
+    ],
+  },
+  settings: {
+    page: 'settings',
+    label: 'Settings',
+    searchable_fields: [],
+    filters: [
+      { field: 'tab', label: 'settings tab', options: ['business', 'account', 'notifications'] },
+    ],
+  },
   chartOfAccounts: {
     page: 'chart-of-accounts',
     label: 'Chart of accounts',

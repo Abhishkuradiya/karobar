@@ -42,5 +42,8 @@ export const voiceCommandRoutes = {
   'view-import-data': '/import-data',
   'new-import-data': '/import-data',
   'view-settings': '/settings',
+  'view-settings-business': '/settings?tab=business',
+  'view-settings-account': '/settings?tab=account',
+  'view-settings-notifications': '/settings?tab=notifications',
   'view-help-support': '/help-support',
 };

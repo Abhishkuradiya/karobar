@@ -111,6 +111,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/imports', [DataImportController::class, 'index']);
         Route::post('/imports/{type}/preview', [DataImportController::class, 'preview']);
         Route::post('/imports/{dataImport}/commit', [DataImportController::class, 'commit']);
+        Route::delete('/imports/{dataImport}', [DataImportController::class, 'destroy']);
         Route::get('/credit-notes', [ReturnNoteController::class, 'creditNotes']);
         Route::post('/credit-notes', [ReturnNoteController::class, 'storeCredit']);
         Route::put('/credit-notes/{note}', [ReturnNoteController::class, 'updateCredit']);
@@ -122,6 +123,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::get('/scan-bills', [ScanBillController::class, 'index']);
         Route::post('/scan-bills', [ScanBillController::class, 'store']);
         Route::get('/scan-bills/{scanBill}', [ScanBillController::class, 'show']);
+        Route::post('/scan-bills/{scanBill}/extract', [ScanBillController::class, 'extract']);
         Route::get('/scan-bills/{scanBill}/file', [ScanBillController::class, 'file']);
         Route::delete('/scan-bills/{scanBill}', [ScanBillController::class, 'destroy']);
     });

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
@@ -7,6 +7,7 @@ import './accounting-pages.css';
 import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
+import VoiceFormAssistant from '../components/VoiceFormAssistant';
 import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
 import { buildJournalSearchContext, voiceSearchContexts } from '../utils/voiceSearchContexts';
 import { readVoiceSearchCommand, resolveVoiceFilterOption } from '../utils/voiceSearchCommand';
@@ -143,6 +144,7 @@ export function CashTallyPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const tallyFormRef = useRef(null);
   const changeDate = (value) => {
     setLoading(true);
     setError('');
@@ -200,7 +202,8 @@ export function CashTallyPage() {
       <div className="accounting-two-column accounting-tally-layout">
         <section className="data-card accounting-tally-card">
           <div className="data-card-toolbar"><div><h2>Physical cash count</h2><span className="muted-copy">Save one reconciliation per date.</span></div></div>
-          {loading ? <div className="loading-state">Loading cash balance…</div> : <form className="accounting-tally-form" onSubmit={save}>
+          {loading ? <div className="loading-state">Loading cash balance…</div> : <form ref={tallyFormRef} className="accounting-tally-form" onSubmit={save}>
+            {!tally && <VoiceFormAssistant formRef={tallyFormRef} />}
             <div className="accounting-book-amount"><span>Cash in books</span><strong>{formatMoney(bookAmount)}</strong></div>
             <label className="inventory-field">Cash counted<input type="number" min="0" step="0.01" required disabled={Boolean(tally)} value={countedAmount} onChange={(event) => setCountedAmount(event.target.value)} placeholder="Enter the counted amount" /></label>
             <label className="inventory-field">Note<textarea rows="3" maxLength="255" disabled={Boolean(tally)} value={note} onChange={(event) => setNote(event.target.value)} placeholder="Add a note about this count" /></label>
@@ -421,6 +424,7 @@ export function JournalPage() {
   };
   const voiceSearchContext = useMemo(() => buildJournalSearchContext(accounts), [accounts]);
   useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);
+  const journalFormRef = useRef(null);
 
   const debitTotal = useMemo(() => lines.reduce((total, line) => total + (Number(line.debit) || 0), 0), [lines]);
   const creditTotal = useMemo(() => lines.reduce((total, line) => total + (Number(line.credit) || 0), 0), [lines]);
@@ -463,7 +467,7 @@ export function JournalPage() {
         {loading ? <div className="loading-state">Loading journal…</div> : entries.length === 0 ? <div className="empty-state"><span className="empty-state-icon"><i className="bx bx-notepad" /></span><h3>No journal entries found</h3><p>Transactions posted for this business will appear here.</p></div> : <div className="table-responsive"><table className="business-table"><thead><tr><th>S.No.</th><th>Date</th><th>Reference</th><th>Narration</th><th>Account lines</th><th className="text-end">Debit</th><th className="text-end">Credit</th></tr></thead><tbody>{entries.map((entry, index) => <tr key={entry.id}><td>{(page - 1) * (meta.per_page || 25) + index + 1}</td><td>{formatDate(entry.entry_date)}</td><td><span className="accounting-source-tag">{entry.source_type.replaceAll('_', ' ')}</span>{entry.reversal_of_id && <small className="table-subtext">Reverses #{entry.reversal_of_id}</small>}</td><td><strong>{entry.description}</strong><small className="table-subtext">Entry #{entry.id}</small></td><td><div className="accounting-journal-lines accounting-journal-lines-detailed">{entry.lines.map((line) => { const account = accounts.find((item) => item.account_code === line.account_code); return <div className="accounting-journal-line" key={line.id}><span>{account?.display_code || line.account_code} · {account?.name || 'Account'}</span><span className="accounting-journal-line-amounts"><small>Dr {formatMoney(line.debit)}</small><small>Cr {formatMoney(line.credit)}</small></span></div>; })}</div></td><td className="text-end">{formatMoney(entry.debit_total)}</td><td className="text-end">{formatMoney(entry.credit_total)}</td></tr>)}</tbody></table></div>}
         <PaginationControls page={page} meta={meta} onChange={(nextPage) => { setLoading(true); setPage(nextPage); }} />
       </section>
-      {modalOpen && <div className="inventory-modal-backdrop"><section className="inventory-modal accounting-modal" role="dialog" aria-modal="true" aria-labelledby="journal-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">DOUBLE-ENTRY ADJUSTMENT</span><h2 id="journal-modal-title">New journal entry</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setModalOpen(false)}><i className="bx bx-x" /></button></div><form onSubmit={saveEntry}><div className="inventory-modal-body"><div className="accounting-journal-form"><label className="inventory-field">Entry date<input required type="date" value={entryDate} onChange={(event) => setEntryDate(event.target.value)} /></label><label className="inventory-field">Narration<input required maxLength="255" value={narration} onChange={(event) => setNarration(event.target.value)} placeholder="Reason for this adjustment" /></label><div className="accounting-edit-lines"><div className="accounting-edit-line accounting-edit-line-heading"><span>Account</span><span>Debit</span><span>Credit</span><span /></div>{lines.map((line, index) => <div className="accounting-edit-line" key={index}><select required aria-label={`Account for journal line ${index + 1}`} value={line.account_code} onChange={(event) => updateLine(index, 'account_code', event.target.value)}><option value="">Select account</option>{accounts.map((account) => <option key={account.account_code} value={account.account_code}>{account.display_code} · {account.name}</option>)}</select><input aria-label={`Debit for journal line ${index + 1}`} type="number" min="0" step="0.01" value={line.debit} onChange={(event) => updateLine(index, 'debit', event.target.value)} /><input aria-label={`Credit for journal line ${index + 1}`} type="number" min="0" step="0.01" value={line.credit} onChange={(event) => updateLine(index, 'credit', event.target.value)} /><button className="icon-button danger-icon" type="button" aria-label={`Remove journal line ${index + 1}`} disabled={lines.length <= 2} onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><i className="bx bx-trash" /></button></div>)}</div><button type="button" className="btn btn-sm btn-outline-primary align-self-start" onClick={() => setLines((current) => [...current, { account_code: '', debit: '', credit: '' }])}><i className="bx bx-plus me-1" /> Add line</button><div className={`accounting-balance-check${Math.round((debitTotal - creditTotal) * 100) === 0 ? ' is-balanced' : ''}`}><span>Debits <strong>{formatMoney(debitTotal)}</strong></span><span>Credits <strong>{formatMoney(creditTotal)}</strong></span><strong>{Math.round((debitTotal - creditTotal) * 100) === 0 ? 'Balanced' : 'Out of balance'}</strong></div></div></div><div className="inventory-modal-footer"><button type="button" className="btn btn-outline-secondary" onClick={() => setModalOpen(false)}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving || debitTotal <= 0 || Math.round((debitTotal - creditTotal) * 100) !== 0}>{saving ? 'Posting…' : 'Post adjustment'}</button></div></form></section></div>}
+      {modalOpen && <div className="inventory-modal-backdrop"><section className="inventory-modal accounting-modal" role="dialog" aria-modal="true" aria-labelledby="journal-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">DOUBLE-ENTRY ADJUSTMENT</span><h2 id="journal-modal-title">New journal entry</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => setModalOpen(false)}><i className="bx bx-x" /></button></div><form ref={journalFormRef} onSubmit={saveEntry}><VoiceFormAssistant formRef={journalFormRef} /><div className="inventory-modal-body"><div className="accounting-journal-form"><label className="inventory-field">Entry date<input required type="date" value={entryDate} onChange={(event) => setEntryDate(event.target.value)} /></label><label className="inventory-field">Narration<input required maxLength="255" value={narration} onChange={(event) => setNarration(event.target.value)} placeholder="Reason for this adjustment" /></label><div className="accounting-edit-lines"><div className="accounting-edit-line accounting-edit-line-heading"><span>Account</span><span>Debit</span><span>Credit</span><span /></div>{lines.map((line, index) => <div className="accounting-edit-line" key={index}><select required aria-label={`Account for journal line ${index + 1}`} value={line.account_code} onChange={(event) => updateLine(index, 'account_code', event.target.value)}><option value="">Select account</option>{accounts.map((account) => <option key={account.account_code} value={account.account_code}>{account.display_code} · {account.name}</option>)}</select><input aria-label={`Debit for journal line ${index + 1}`} type="number" min="0" step="0.01" value={line.debit} onChange={(event) => updateLine(index, 'debit', event.target.value)} /><input aria-label={`Credit for journal line ${index + 1}`} type="number" min="0" step="0.01" value={line.credit} onChange={(event) => updateLine(index, 'credit', event.target.value)} /><button className="icon-button danger-icon" type="button" aria-label={`Remove journal line ${index + 1}`} disabled={lines.length <= 2} onClick={() => setLines((current) => current.filter((_, lineIndex) => lineIndex !== index))}><i className="bx bx-trash" /></button></div>)}</div><button type="button" className="btn btn-sm btn-outline-primary align-self-start" onClick={() => setLines((current) => [...current, { account_code: '', debit: '', credit: '' }])}><i className="bx bx-plus me-1" /> Add line</button><div className={`accounting-balance-check${Math.round((debitTotal - creditTotal) * 100) === 0 ? ' is-balanced' : ''}`}><span>Debits <strong>{formatMoney(debitTotal)}</strong></span><span>Credits <strong>{formatMoney(creditTotal)}</strong></span><strong>{Math.round((debitTotal - creditTotal) * 100) === 0 ? 'Balanced' : 'Out of balance'}</strong></div></div></div><div className="inventory-modal-footer"><button type="button" className="btn btn-outline-secondary" onClick={() => setModalOpen(false)}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving || debitTotal <= 0 || Math.round((debitTotal - creditTotal) * 100) !== 0}>{saving ? 'Posting…' : 'Post adjustment'}</button></div></form></section></div>}
     </section>
   );
 }
@@ -482,6 +486,7 @@ export function ChartOfAccountsPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const accountFormRef = useRef(null);
 
   useEffect(() => {
     if (searchParams.get('voice') !== 'new') return;
@@ -597,12 +602,13 @@ export function ChartOfAccountsPage() {
         <div className="data-card-toolbar accounting-accounts-toolbar"><div><h2>All accounts</h2><span className="muted-copy">{visibleAccounts.length} account(s) · system accounts are protected from deletion.</span></div><div className="accounting-date-filters"><label className="search-box"><i className="bx bx-search" /><input aria-label="Search accounts" placeholder="Search code or name" value={search} onChange={(event) => { setPage(1); setSearch(event.target.value); }} /></label><label className="compact-field"><span>Type</span><select value={type} onChange={(event) => { setPage(1); setType(event.target.value); }}><option value="">All account types</option>{types.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label></div></div>
         {loading ? <div className="loading-state">Loading accounts…</div> : visibleAccounts.length === 0 ? <div className="empty-state"><h3>No accounts match</h3><p>Try changing your search or account type.</p></div> : <><div className="table-responsive"><table className="business-table chart-accounts-table"><thead><tr><th>Code</th><th>Account name</th><th>Account type</th><th>Group</th><th className="text-end">Balance</th><th>Source</th><th>Actions</th></tr></thead><tbody>{pagedAccounts.map((account) => <tr key={account.account_code}><td><strong>{account.display_code}</strong></td><td>{account.name}{account.is_required && <small className="accounting-required-note">Required</small>}</td><td className="text-capitalize">{account.account_type}</td><td>{account.group_name}</td><td className="text-end">{formatMoney(account.balance)}</td><td><span className={`accounting-source-tag${account.is_system ? '' : ' is-custom'}`}>{account.is_system ? 'System' : 'Custom'}</span></td><td><div className="accounting-account-actions"><button className="btn btn-sm btn-outline-primary" type="button" disabled={saving} onClick={() => openEdit(account)}><i className="bx bx-edit-alt me-1" />Edit</button><button className="btn btn-sm btn-outline-danger" type="button" disabled={saving || !account.can_delete} title={!account.can_delete ? (account.is_required ? 'Required system account' : 'Account has journal history') : 'Delete account'} onClick={() => deleteAccount(account)}><i className="bx bx-trash me-1" />Delete</button></div></td></tr>)}</tbody></table></div><PaginationControls page={page} meta={accountMeta} onChange={setPage} /></>}
       </section>
-      {modalOpen && <div className="inventory-modal-backdrop"><section className="inventory-modal inventory-modal-narrow" role="dialog" aria-modal="true" aria-labelledby="account-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">BUSINESS LEDGER</span><h2 id="account-modal-title">{editingAccount ? 'Edit account' : 'Add account'}</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => { setModalOpen(false); setEditingAccount(null); }}><i className="bx bx-x" /></button></div><form onSubmit={save}><div className="inventory-modal-body"><div className="accounting-journal-form"><label className="inventory-field">Account code<input required maxLength="20" disabled={Boolean(editingAccount?.is_system)} value={form.display_code} onChange={(event) => setForm((current) => ({ ...current, display_code: event.target.value }))} /></label><label className="inventory-field">Account name<input required maxLength="120" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="inventory-field">Account type<select disabled={Boolean(editingAccount?.is_system || (editingAccount?.has_transactions))} value={form.account_type} onChange={(event) => setForm((current) => ({ ...current, account_type: event.target.value }))}>{types.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label className="inventory-field">Group name<input required maxLength="80" value={form.group_name} onChange={(event) => setForm((current) => ({ ...current, group_name: event.target.value }))} /></label><p className="small text-secondary mb-0">{editingAccount?.is_system ? 'System account codes and types are fixed to protect automatic postings.' : editingAccount?.has_transactions ? 'The account type cannot be changed because this account has journal history.' : 'Accounts with posted transactions are retained for audit history.'}</p></div></div><div className="inventory-modal-footer"><button type="button" className="btn btn-outline-secondary" onClick={() => { setModalOpen(false); setEditingAccount(null); }}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : editingAccount ? 'Save changes' : 'Save account'}</button></div></form></section></div>}
+      {modalOpen && <div className="inventory-modal-backdrop"><section className="inventory-modal inventory-modal-narrow" role="dialog" aria-modal="true" aria-labelledby="account-modal-title"><div className="inventory-modal-header"><div><span className="eyebrow">BUSINESS LEDGER</span><h2 id="account-modal-title">{editingAccount ? 'Edit account' : 'Add account'}</h2></div><button className="icon-button" type="button" aria-label="Close" onClick={() => { setModalOpen(false); setEditingAccount(null); }}><i className="bx bx-x" /></button></div><form ref={accountFormRef} onSubmit={save}><VoiceFormAssistant formRef={accountFormRef} /><div className="inventory-modal-body"><div className="accounting-journal-form"><label className="inventory-field">Account code<input required maxLength="20" disabled={Boolean(editingAccount?.is_system)} value={form.display_code} onChange={(event) => setForm((current) => ({ ...current, display_code: event.target.value }))} /></label><label className="inventory-field">Account name<input required maxLength="120" value={form.name} onChange={(event) => setForm((current) => ({ ...current, name: event.target.value }))} /></label><label className="inventory-field">Account type<select disabled={Boolean(editingAccount?.is_system || (editingAccount?.has_transactions))} value={form.account_type} onChange={(event) => setForm((current) => ({ ...current, account_type: event.target.value }))}>{types.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label><label className="inventory-field">Group name<input required maxLength="80" value={form.group_name} onChange={(event) => setForm((current) => ({ ...current, group_name: event.target.value }))} /></label><p className="small text-secondary mb-0">{editingAccount?.is_system ? 'System account codes and types are fixed to protect automatic postings.' : editingAccount?.has_transactions ? 'The account type cannot be changed because this account has journal history.' : 'Accounts with posted transactions are retained for audit history.'}</p></div></div><div className="inventory-modal-footer"><button type="button" className="btn btn-outline-secondary" onClick={() => { setModalOpen(false); setEditingAccount(null); }}>Cancel</button><button type="submit" className="btn btn-primary" disabled={saving}>{saving ? 'Saving…' : editingAccount ? 'Save changes' : 'Save account'}</button></div></form></section></div>}
     </section>
   );
 }
 
 export function ImportDataPage() {
+  const { confirm } = useFeedback();
   const [type, setType] = useState('tally_xml');
   const [file, setFile] = useState(null);
   const [openingDate, setOpeningDate] = useState(localToday);
@@ -610,6 +616,7 @@ export function ImportDataPage() {
   const [selectedImport, setSelectedImport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [deletingId, setDeletingId] = useState(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -665,6 +672,33 @@ export function ImportDataPage() {
     }
   };
 
+  const deleteImport = async (item) => {
+    const approved = await confirm({
+      title: 'Delete import record?',
+      message: item.status === 'committed'
+        ? `Remove ${item.original_name} from import history? Posted journal entries in your ledger will remain intact.`
+        : `Delete staged import ${item.original_name}?`,
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!approved) return;
+    setDeletingId(item.id);
+    setError('');
+    setNotice('');
+    try {
+      await api.delete(`/imports/${item.id}`);
+      setImports((current) => current.filter((entry) => entry.id !== item.id));
+      if (selectedImport?.id === item.id) {
+        setSelectedImport(null);
+      }
+      setNotice(`Deleted ${item.original_name} from import history.`);
+    } catch (requestError) {
+      setError(getErrorMessage(requestError, 'Could not delete this import record.'));
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
   const typeNames = {
     tally_xml: 'Tally XML',
     opening_balances_csv: 'Opening-balance CSV',
@@ -689,7 +723,7 @@ export function ImportDataPage() {
         </section>
         <section className="data-card">
           <div className="data-card-toolbar"><div><h2>Import history</h2><span className="muted-copy">Drafts can be committed once. Posted imports stay in the audit trail.</span></div></div>
-          {loading ? <div className="loading-state">Loading import history…</div> : imports.length === 0 ? <div className="accounting-inline-empty">No imports created yet.</div> : <div className="accounting-import-history">{imports.map((item) => <button type="button" className={`accounting-import-history-row${selectedImport?.id === item.id ? ' is-selected' : ''}`} key={item.id} onClick={() => { setSelectedImport(item); setError(''); }}><span className="accounting-import-file-icon"><i className="bx bx-file" /></span><span><strong>{item.original_name}</strong><small>{typeNames[item.import_type] || item.import_type} · {formatDate(item.created_at?.slice(0, 10))}</small></span><span className={`accounting-import-status status-${item.status}`}>{item.status}</span></button>)}</div>}
+          {loading ? <div className="loading-state">Loading import history…</div> : imports.length === 0 ? <div className="accounting-inline-empty">No imports created yet.</div> : <div className="accounting-import-history">{imports.map((item) => <div className={`accounting-import-history-row${selectedImport?.id === item.id ? ' is-selected' : ''}`} key={item.id}><button type="button" className="accounting-import-select-btn" onClick={() => { setSelectedImport(item); setError(''); }}><span className="accounting-import-file-icon"><i className="bx bx-file" /></span><span><strong>{item.original_name}</strong><small>{typeNames[item.import_type] || item.import_type} · {formatDate(item.created_at?.slice(0, 10))}</small></span><span className={`accounting-import-status status-${item.status}`}>{item.status}</span></button><button type="button" className="icon-button danger-icon" aria-label={`Delete ${item.original_name}`} title="Delete import" disabled={deletingId === item.id} onClick={() => deleteImport(item)}><i className={`bx ${deletingId === item.id ? 'bx-loader-alt bx-spin' : 'bx-trash'}`} /></button></div>)}</div>}
         </section>
       </div>
       {selectedImport && <section className="data-card">

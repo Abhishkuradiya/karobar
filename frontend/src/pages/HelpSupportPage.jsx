@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import api from '../api/axios';
 import { formatDate, getErrorMessage } from '../utils/format';
 import MessageBanner from '../components/MessageBanner';
+import VoiceFormAssistant from '../components/VoiceFormAssistant';
 import './help-support.css';
 
 const urgencyLabels = {
@@ -25,6 +26,7 @@ export default function HelpSupportPage() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
+  const supportFormRef = useRef(null);
 
   useEffect(() => {
     let active = true;
@@ -93,12 +95,14 @@ export default function HelpSupportPage() {
           <span className="support-heading-icon" aria-hidden="true"><i className="bx bx-message-square-edit" /></span>
         </div>
 
-        <form className="support-request-form" onSubmit={submitRequest}>
+        <form ref={supportFormRef} className="support-request-form" onSubmit={submitRequest}>
+          <VoiceFormAssistant formRef={supportFormRef} />
           <div className="support-subject-row">
             <label className="support-field">
               <span>Subject</span>
               <input
                 type="text"
+                name="subject"
                 maxLength="120"
                 required
                 value={subject}
@@ -108,7 +112,7 @@ export default function HelpSupportPage() {
             </label>
             <label className="support-field support-urgency-field">
               <span>How urgent?</span>
-              <select value={urgency} onChange={(event) => setUrgency(event.target.value)}>
+              <select name="urgency" value={urgency} onChange={(event) => setUrgency(event.target.value)}>
                 {Object.entries(urgencyLabels).map(([value, label]) => <option value={value} key={value}>{label}</option>)}
               </select>
             </label>
@@ -117,6 +121,7 @@ export default function HelpSupportPage() {
           <label className="support-field">
             <span>What happened?</span>
             <textarea
+              name="description"
               minLength="10"
               maxLength="5000"
               required

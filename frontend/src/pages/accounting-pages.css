@@ -632,12 +632,23 @@
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 10px;
-  border: 0;
+  gap: 8px;
   border-bottom: 1px solid #f0f1f5;
   background: #fff;
-  padding: 11px 2px;
+  padding: 9px 2px;
+}
+
+.accounting-import-select-btn {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+  gap: 10px;
+  border: 0;
+  background: transparent;
+  padding: 2px 0;
   text-align: left;
+  cursor: pointer;
 }
 
 .accounting-import-history-row:last-child {
@@ -657,7 +668,7 @@
   color: #5e53c8;
 }
 
-.accounting-import-history-row > span:nth-child(2) {
+.accounting-import-select-btn > span:nth-child(2) {
   display: grid;
   min-width: 0;
   flex: 1;

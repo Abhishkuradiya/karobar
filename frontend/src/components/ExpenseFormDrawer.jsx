@@ -19,17 +19,18 @@ const today = () => {
 };
 
 function createForm(expense, scanBill) {
+  const ocr = !expense ? scanBill?.extracted_data : null;
   return {
-    category: expense?.category ?? 'rent',
-    amount: expense?.amount ?? '',
-    gst_rate: expense?.gst_rate ?? '0',
-    claim_input_tax_credit: expense?.claim_input_tax_credit ?? false,
-    payment_method: expense?.payment_method ?? 'cash',
+    category: expense?.category ?? ocr?.category ?? 'rent',
+    amount: expense?.amount ?? (ocr?.subtotal !== null && ocr?.subtotal !== undefined ? String(ocr.subtotal) : ''),
+    gst_rate: expense?.gst_rate ?? (ocr?.gst_rate !== null && ocr?.gst_rate !== undefined ? String(ocr.gst_rate) : '0'),
+    claim_input_tax_credit: expense?.claim_input_tax_credit ?? Boolean(ocr?.claim_input_tax_credit),
+    payment_method: expense?.payment_method ?? ocr?.payment_method ?? 'cash',
     bank_account_id: expense?.bank_account_id ? String(expense.bank_account_id) : '',
-    expense_date: expense?.expense_date ?? today(),
-    supplier_id: expense?.supplier_id ?? '',
+    expense_date: expense?.expense_date ?? ocr?.invoice_date ?? today(),
+    supplier_id: expense?.supplier_id ?? (ocr?.supplier_id ? String(ocr.supplier_id) : ''),
     scan_bill_id: expense?.scan_bill_id ?? scanBill?.id ?? '',
-    note: expense?.note ?? '',
+    note: expense?.note ?? ocr?.note ?? '',
   };
 }
 
@@ -137,8 +138,14 @@ export default function ExpenseFormDrawer({ expense, scanBill, onClose, onSaved 
 
             {scanBill && (
               <div className="expense-attachment-note">
-                <i className="bx bx-paperclip" />
-                <span><strong>Bill attached</strong><small>{scanBill.original_name}</small></span>
+                <i className={`bx ${scanBill.extracted_data ? 'bx-scan' : 'bx-paperclip'}`} />
+                <span>
+                  <strong>{scanBill.extracted_data ? 'OCR bill data ready' : 'Bill attached'}</strong>
+                  <small>
+                    {scanBill.original_name}
+                    {scanBill.ocr_confidence ? ` · ${Math.round(scanBill.ocr_confidence)}% confidence` : ''}
+                  </small>
+                </span>
               </div>
             )}
 

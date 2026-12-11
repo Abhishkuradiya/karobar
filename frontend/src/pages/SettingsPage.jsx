@@ -1,9 +1,13 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import api from '../api/axios';
 import { useAuth } from '../context/useAuth';
 import { getErrorMessage } from '../utils/format';
 import MessageBanner from '../components/MessageBanner';
+import VoiceFormAssistant from '../components/VoiceFormAssistant';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
 import './settings.css';
 
 const notificationOptions = [
@@ -100,6 +104,18 @@ export default function SettingsPage() {
     setError('');
     setNotice('');
   };
+  const handleVoiceCommand = (intent) => {
+    const command = readVoiceSearchCommand(intent, ['tab']);
+    if (!command) return false;
+    const requestedTab = command.filters?.tab;
+    if (!['business', 'account', 'notifications'].includes(requestedTab)) return false;
+    clearAlerts();
+    setSearchParams({ tab: requestedTab });
+    return true;
+  };
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.settings);
+  const businessFormRef = useRef(null);
+  const accountFormRef = useRef(null);
 
   const saveBusiness = async (event) => {
     event.preventDefault();
@@ -218,7 +234,7 @@ export default function SettingsPage() {
       </nav>
 
       {activeTab === 'business' && (
-        <form className="settings-form" onSubmit={saveBusiness}>
+        <form ref={businessFormRef} className="settings-form" onSubmit={saveBusiness}>
           <div className="settings-section-heading">
             <div>
               <span className="eyebrow">ACTIVE BUSINESS</span>
@@ -227,6 +243,8 @@ export default function SettingsPage() {
             </div>
             <span className="settings-business-chip"><i className="bx bx-briefcase-alt-2" />{activeBusiness?.name}</span>
           </div>
+
+          <VoiceFormAssistant formRef={businessFormRef} />
 
           <section className="settings-card">
             <h3>Business details</h3>
@@ -337,15 +355,16 @@ export default function SettingsPage() {
               <div><span className="eyebrow">YOUR SIGN-IN</span><h2>Account profile</h2><p>Update the name and email address associated with your account.</p></div>
             </div>
             <MessageBanner message={accountError || accountNotice} type={accountError ? 'error' : 'success'} onDismiss={() => { setAccountError(''); setAccountNotice(''); }} />
-            <form onSubmit={saveAccount}>
+            <form ref={accountFormRef} onSubmit={saveAccount}>
+              <VoiceFormAssistant formRef={accountFormRef} />
               <div className="settings-field-grid">
                 <label className="settings-field">
                   <span>Name <b>*</b></span>
-                  <input required maxLength="100" value={accountForm.name} onChange={(event) => setAccountForm((current) => ({ ...current, name: event.target.value }))} />
+                  <input required name="name" maxLength="100" value={accountForm.name} onChange={(event) => setAccountForm((current) => ({ ...current, name: event.target.value }))} />
                 </label>
                 <label className="settings-field">
                   <span>Email address <b>*</b></span>
-                  <input required type="email" maxLength="255" value={accountForm.email} onChange={(event) => setAccountForm((current) => ({ ...current, email: event.target.value }))} />
+                  <input required name="email" type="email" maxLength="255" value={accountForm.email} onChange={(event) => setAccountForm((current) => ({ ...current, email: event.target.value }))} />
                 </label>
               </div>
               <div className="settings-form-actions">

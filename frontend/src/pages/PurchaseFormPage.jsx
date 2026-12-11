@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useLocation, useNavigate, useParams } from 'react-router-dom';
 import SupplierFormDrawer from '../components/SupplierFormDrawer';
 import api from '../api/axios';
 import MessageBanner from '../components/MessageBanner';
@@ -85,8 +85,10 @@ function toFormPurchase(purchase) {
 
 export default function PurchaseFormPage() {
   const { purchaseId } = useParams();
+  const location = useLocation();
   const navigate = useNavigate();
   const editing = Boolean(purchaseId);
+  const ocrDraft = !editing ? location.state?.ocrDraft || null : null;
   const [form, setForm] = useState({
     supplier_id: '',
     purchase_date: today(),
@@ -133,6 +135,32 @@ export default function PurchaseFormPage() {
             purchaseForm.supplier_id = '';
           }
           setForm(purchaseForm);
+        } else if (ocrDraft) {
+          setForm((current) => ({
+            ...current,
+            supplier_id: ocrDraft.supplier_id ? String(ocrDraft.supplier_id) : '',
+            purchase_date: ocrDraft.invoice_date || current.purchase_date,
+            supplier_bill_number: ocrDraft.invoice_number || '',
+            supplier_bill_date: ocrDraft.invoice_date || '',
+            payment_method: ['cash', 'upi', 'card', 'bank', 'credit'].includes(ocrDraft.payment_method)
+              ? ocrDraft.payment_method
+              : (ocrDraft.payment_method === 'unpaid' ? 'credit' : 'cash'),
+            claim_input_tax_credit: Boolean(ocrDraft.claim_input_tax_credit ?? true),
+            notes: ocrDraft.note || '',
+            items: Array.isArray(ocrDraft.line_items) && ocrDraft.line_items.length
+              ? ocrDraft.line_items.map((item) => ({
+                product_id: item.product_id ? String(item.product_id) : '',
+                description: item.description || '',
+                quantity: String(item.quantity ?? 1),
+                unit_rate: String(item.unit_rate ?? 0),
+                gst_rate: String(item.gst_rate ?? 0),
+                discount: String(item.discount ?? 0),
+                hsn_sac: item.hsn_sac || '',
+                batch_number: '',
+                expiry_date: '',
+              }))
+              : current.items,
+          }));
         }
       } catch (requestError) {
         if (active) setError(getErrorMessage(requestError, 'Could not load purchase details.'));
@@ -143,7 +171,7 @@ export default function PurchaseFormPage() {
 
     loadFormData();
     return () => { active = false; };
-  }, [editing, purchaseId]);
+  }, [editing, purchaseId, ocrDraft]);
 
   const totals = useMemo(
     () => calculateTotals(form.items, form.prices_include_gst),

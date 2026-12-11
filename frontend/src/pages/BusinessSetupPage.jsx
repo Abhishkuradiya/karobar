@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import SneatLogo from '../components/SneatLogo';
+import VoiceFormAssistant from '../components/VoiceFormAssistant';
 import { useAuth } from '../context/useAuth';
 import { indiaStates } from '../utils/indiaStates';
 import { getErrorMessage } from '../utils/format';
@@ -99,6 +100,7 @@ export default function BusinessSetupPage() {
           <p>We&apos;ll create a separate set of books for this business. You can switch businesses or add another one anytime.</p>
         </div>
 
+        <VoiceFormAssistant formSelector=".setup-form" />
         <form className="setup-form" onSubmit={submit}>
           <section className="setup-card">
             <fieldset className="setup-fieldset">

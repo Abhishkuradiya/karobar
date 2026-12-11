@@ -49,7 +49,7 @@ logout, new-business, search-current-page, unsupported-destructive-action,
 view-dashboard, view-assistant, view-scan-bills, view-gst, view-reports, view-business-checkup,
 view-cash-forecast, view-profit-by-product, view-cash-tally,
 view-activity, view-month-end-close, view-chart-of-accounts, view-opening-balances,
-view-import-data, view-settings, view-help-support, view-reorder-list, view-expiring-stock,
+view-import-data, view-settings, view-settings-business, view-settings-account, view-settings-notifications, view-help-support, view-reorder-list, view-expiring-stock,
 view-sales, new-sale, edit-sale, view-purchases, new-purchase, edit-purchase,
 view-customers, new-customer, edit-customer, view-suppliers, new-supplier, edit-supplier,
 view-expenses, new-expense, edit-expense, view-banking, new-bank,
@@ -107,7 +107,8 @@ PROMPT;
             'view-dashboard', 'view-assistant', 'view-scan-bills', 'view-gst', 'view-reports',
             'view-business-checkup', 'view-cash-forecast', 'view-profit-by-product', 'view-cash-tally',
             'view-activity', 'view-month-end-close', 'view-chart-of-accounts', 'view-opening-balances',
-            'view-import-data', 'view-settings', 'view-help-support', 'view-reorder-list', 'view-expiring-stock',
+            'view-import-data', 'view-settings', 'view-settings-business', 'view-settings-account', 'view-settings-notifications',
+            'view-help-support', 'view-reorder-list', 'view-expiring-stock',
             'view-sales', 'new-sale', 'edit-sale', 'view-purchases', 'new-purchase', 'edit-purchase',
             'view-customers', 'new-customer', 'edit-customer', 'view-suppliers', 'new-supplier', 'edit-supplier',
             'view-expenses', 'new-expense', 'edit-expense', 'view-banking', 'new-bank',
@@ -241,6 +242,49 @@ PROMPT;
         }
         if (preg_match('/\b(?:log\s*out|logout|sign\s*out|signout|log\s*off|sign\s+me\s+out|log\s+me\s+out)\b|(?:लॉग\s*आउट|साइन\s*आउट)/u', $text)) {
             return ['intent' => 'logout', 'reference' => null, 'text' => trim($transcript)];
+        }
+        if (preg_match('/\b(?:account\s*(?:&|and)?\s*security|change\s+password|account\s+profile|security\s+tab|account\s+tab)\b/u', $text)) {
+            return ['intent' => 'view-settings-account', 'reference' => null, 'text' => trim($transcript)];
+        }
+        if (preg_match('/\b(?:notifications?\s+tab|in-?app\s+alerts?|notification\s+preferences?|notifications?\s+settings?)\b/u', $text)
+            || ($pageContext && ($pageContext['page'] ?? '') === 'settings' && preg_match('/\bnotifications?\b/u', $text))) {
+            return ['intent' => 'view-settings-notifications', 'reference' => null, 'text' => trim($transcript)];
+        }
+        if (preg_match('/\b(?:business\s+profile(?:\s+tab)?|business\s+tab|business\s+settings?)\b/u', $text)
+            || ($pageContext && ($pageContext['page'] ?? '') === 'settings' && preg_match('/\bbusiness\b/u', $text))) {
+            return ['intent' => 'view-settings-business', 'reference' => null, 'text' => trim($transcript)];
+        }
+        if ($pageContext && ($pageContext['page'] ?? '') === 'scan-bills') {
+            if (preg_match('/\b(?:needs?\s+review|pending\s+review|unrecorded|review\s+bills?|review\s+records?)\b/u', $text)) {
+                return [
+                    'intent' => 'search-current-page',
+                    'reference' => null,
+                    'text' => trim($transcript),
+                    'search' => '',
+                    'filters' => [['field' => 'status', 'value' => 'needs_review']],
+                    'clear' => false,
+                ];
+            }
+            if (preg_match('/\b(?:recorded\s+(?:bills?|records?|expenses?)|show\s+recorded|only\s+recorded)\b/u', $text)) {
+                return [
+                    'intent' => 'search-current-page',
+                    'reference' => null,
+                    'text' => trim($transcript),
+                    'search' => '',
+                    'filters' => [['field' => 'status', 'value' => 'recorded']],
+                    'clear' => false,
+                ];
+            }
+            if (preg_match('/\b(?:all\s+(?:bills?|records?)|show\s+all\s+(?:bills?|records?))\b/u', $text)) {
+                return [
+                    'intent' => 'search-current-page',
+                    'reference' => null,
+                    'text' => trim($transcript),
+                    'search' => '',
+                    'filters' => [['field' => 'status', 'value' => 'all']],
+                    'clear' => true,
+                ];
+            }
         }
         if (preg_match('/\b(?:(?:new|add|create)\s+(?:a\s+)?(?:business|busness|bussiness)|(?:business|busness|bussiness)\s+(?:form|add|create|new)|(?:business|busness|bussiness).{0,35}\bform)\b/u', $text)
             || preg_match('/(?:नया|नई)\s+(?:बिजनेस|व्यवसाय)|(?:बिजनेस|व्यवसाय)\s+फॉर्म/u', $text)) {

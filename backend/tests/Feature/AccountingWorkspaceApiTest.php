@@ -344,6 +344,11 @@ class AccountingWorkspaceApiTest extends TestCase
         $this->postJson('/api/imports/'.$preview['id'].'/commit')
             ->assertUnprocessable()
             ->assertJsonValidationErrors('import');
+
+        $this->deleteJson('/api/imports/'.$preview['id'])
+            ->assertNoContent();
+        $this->assertDatabaseMissing('data_imports', ['id' => $preview['id']]);
+        $this->assertDatabaseCount('journal_entries', 1);
     }
 
     private function authenticatedUser(): User

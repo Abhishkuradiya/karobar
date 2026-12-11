@@ -19,12 +19,21 @@ class ScanBill extends Model
         'mime_type',
         'file_size',
         'status',
+        'ocr_status',
+        'ocr_provider',
+        'ocr_confidence',
+        'extracted_data',
+        'ocr_error',
+        'extracted_at',
     ];
 
     protected function casts(): array
     {
         return [
             'file_size' => 'integer',
+            'ocr_confidence' => 'float',
+            'extracted_data' => 'array',
+            'extracted_at' => 'datetime',
         ];
     }
 

@@ -3,7 +3,7 @@ const gstinPattern = /[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[A-Z0-9]/i;
 const emailMarker = /\b(?:e[\s-]?mail(?:\s+address)?|mail\s+id)\b\s*(?:is\b\s*)?/i;
 const gstinMarker = /\b(?:gstin|gst\s+in|g\s*s\s*t\s*i\s*n|gst\s+(?:number|no\.?|id)|gst identification number)\b\s*(?:is\b\s*)?/i;
 const udyamMarker = /\b(?:udyam|udyog\s+aadhar|udyam\s+(?:number|no\.?|registration)|msme\s+(?:number|no\.?))\b\s*(?:is\b\s*)?/i;
-const nextFieldMarker = /(?:[,;]|\s)\b(?:gstin|gst\s+(?:number|no\.?|id)|email|e-mail|mail\s+id|mobile|phone|state|address|customer\s+name|supplier\s+name)\b/i;
+const nextFieldMarker = /(?:[,;]|\s)\b(?:gstin|gst\s+(?:number|no\.?|id)|email|e-mail|mail\s+id|mobile|phone|business\s+phone|state|city|pin\s*code|postal\s*code|address|legal\s+name|business\s+name|customer\s+name|supplier\s+name)\b/i;
 const spokenDigits = {
   zero: '0', one: '1', two: '2', three: '3', four: '4', five: '5',
   six: '6', seven: '7', eight: '8', nine: '9',

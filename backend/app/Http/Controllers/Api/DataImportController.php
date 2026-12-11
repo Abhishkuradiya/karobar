@@ -124,6 +124,18 @@ class DataImportController extends Controller
         return response()->json(['data' => $import->fresh(), 'result' => $result]);
     }
 
+    public function destroy(Request $request, int $dataImport): JsonResponse
+    {
+        $import = DataImport::query()
+            ->where('user_id', $request->user()->id)
+            ->where('business_id', $request->user()->activeBusiness->id)
+            ->findOrFail($dataImport);
+
+        $import->delete();
+
+        return response()->json(null, 204);
+    }
+
     private function parseOpeningCsv(string $contents, int $businessId, ?string $openingDate): array
     {
         [$headers, $rows] = $this->readCsv($contents);

@@ -233,7 +233,10 @@ class ExpenseController extends Controller
                 $query->where('user_id', $user->id)
                     ->where('business_id', $businessId)
                     ->where(function (QueryBuilder $query) use ($currentScanBillId): void {
-                        $query->where('status', 'needs_review');
+                        $query->where(function (QueryBuilder $sub): void {
+                            $sub->where('status', 'needs_review')
+                                ->where('ocr_status', '!=', 'rejected');
+                        });
                         if ($currentScanBillId) {
                             $query->orWhere('id', $currentScanBillId);
                         }

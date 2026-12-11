@@ -1,3 +1,5 @@
+import { indiaStates } from './indiaStates.js';
+
 function normalizeFieldText(value) {
   return String(value || '')
     .replace(/([a-z])([A-Z])/g, '$1 $2')
@@ -838,6 +840,30 @@ function extractCheckboxAction(transcript, phrasePattern, defaultAffirmative = t
   return parseCheckboxValue(windowText, defaultAffirmative);
 }
 
+const indiaStatesSorted = [...indiaStates].sort((left, right) => right.length - left.length);
+
+export function normalizeSpokenIndianState(rawValue) {
+  let cleaned = String(rawValue || '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^(?:kar\s*do|kardo|kar\s*dena|karo|rakh\s*do|rakho|set(?:\s+to)?|daal\s*do|likh\s*do|bhar\s*do|bana\s*do|is|hai|he|h|ko|to)\b[\s:=-]*/i, '')
+    .replace(/\s+\b(?:pin\s*code|postal\s*code|pincode|zip\s*code|city|phone|mobile|address|gstin|language|business\s+type)\b.*$/i, '')
+    .replace(/\s+\b(?:hai|he|h|karo|kar\s*do|kardo|kar\s*dena|rakh\s*do|daal\s*do)\b$/i, '')
+    .trim();
+
+  if (!cleaned) return '';
+
+  const lower = cleaned.toLowerCase();
+  if (/\bnew\s+delhi\b/i.test(lower)) return 'Delhi';
+
+  const matched = indiaStatesSorted.find((state) => {
+    const pattern = new RegExp(`\\b${escapePattern(state)}\\b`, 'i');
+    return pattern.test(cleaned);
+  });
+
+  return matched || cleaned;
+}
+
 export function extractExplicitVoiceValues(transcript, fields) {
   const text = String(transcript || '').replace(/\s+/g, ' ').trim();
   if (!text) return {};
@@ -862,57 +888,71 @@ export function extractExplicitVoiceValues(transcript, fields) {
   const dates = extractDatesFromTranscript(text, fields);
   Object.assign(values, dates);
 
-  fields.forEach((field) => {
+  // Build global (field, alias) candidates sorted longest-alias-first so specific
+  // compound aliases like "legal name" consume their span before bare "name".
+  const aliasCandidates = fields
+    .flatMap((field) => getVoiceFieldAliases(field)
+      .filter((alias) => isUnambiguousAlias(alias, field, fields))
+      .map((alias) => ({ field, alias })))
+    .sort((left, right) => right.alias.length - left.alias.length);
+
+  let remainingText = text;
+  aliasCandidates.forEach(({ field, alias }) => {
     if (Object.hasOwn(values, field.key)) return;
-    const fieldAliases = getVoiceFieldAliases(field)
-      .filter((alias) => isUnambiguousAlias(alias, field, fields));
-    for (const alias of fieldAliases) {
-      const marker = new RegExp(
-        `(?:^|[,;.]|\\s)${escapePattern(alias)}(?=\\s|$|[:=])\\s*(?:(?:is|are|equals?|means?|hai|he|h|ko|ka|ki|ke|mein|me)\\s+|[:=]\\s*)?(.+?)(?=\\s+(?:${nextField})(?:\\s|$)|[,;!?]|\\.(?=\\s|$)|$)`,
-        'i',
-      );
-      const match = text.match(marker);
-      if (!match?.[1]) continue;
+    const prefixGuard = alias === 'name'
+      ? '(?<!\\b(?:legal|business|company|customer|supplier|vendor|account|group|item|product|bank|user|contact)\\s+)'
+      : '';
+    const marker = new RegExp(
+      `(?:^|[,;.]|\\s)${prefixGuard}${escapePattern(alias)}(?=\\s|$|[:=])\\s*(?:(?:is|are|equals?|means?|hai|he|h|ko|ka|ki|ke|mein|me|kar\\s*do|kardo|karo|rakh\\s*do|set(?:\\s+to)?)\\s+|[:=]\\s*)*(.+?)(?=\\s+(?:${nextField})(?:\\s|$)|[,;!?]|\\.(?=\\s|$)|$)`,
+      'i',
+    );
+    const match = remainingText.match(marker);
+    if (!match?.[1]) return;
 
-      let value = match[1].replace(/\s+\b(?:and|then)(?:\s+also)?\s*$/i, '').trim();
-      if (!value) continue;
+    let value = match[1].replace(/\s+\b(?:and|then)(?:\s+also)?\s*$/i, '').trim();
+    if (!value) return;
 
-      if (field.type === 'email') {
-        value = value.match(/[^\s,;]+@[^\s,;]+\.[^\s,;]+/)?.[0] || value;
-      } else if (field.type === 'tel') {
-        value = value.match(/\d[\d\s-]{8,}/)?.[0]?.replace(/\D/g, '').slice(0, 10) || value;
-      } else if (field.type === 'number') {
-        const numeric = value.match(/\d[\d,]*(?:\.\d+)?/)?.[0];
-        if (numeric) value = numeric.replace(/,/g, '');
-      } else if (field.type === 'date') {
-        const normalizedDate = normalizeSpokenDate(value);
-        if (!normalizedDate) continue;
-        value = normalizedDate;
-      } else if (field.type === 'select') {
-        const matched = matchSelectOptionValue(field.options || [], value, field);
-        if (matched !== null) {
-          value = matched;
-        } else {
-          const selected = (field.options || []).find((option) => (
-            value.toLocaleLowerCase().includes(String(option.label).toLocaleLowerCase())
-            || value.toLocaleLowerCase().includes(String(option.value).toLocaleLowerCase())
-          ));
-          if (selected) value = selected.value;
-          else continue;
-        }
-      } else if (field.type === 'checkbox') {
-        const parsedCheckbox = parseCheckboxValue(value, false);
-        if (parsedCheckbox === null) continue;
-        value = parsedCheckbox;
+    if (field.type === 'email') {
+      value = value.match(/[^\s,;]+@[^\s,;]+\.[^\s,;]+/)?.[0] || value;
+    } else if (field.type === 'tel') {
+      value = value.match(/\d[\d\s-]{8,}/)?.[0]?.replace(/\D/g, '').slice(0, 10) || value;
+    } else if (field.type === 'number') {
+      const numeric = value.match(/\d[\d,]*(?:\.\d+)?/)?.[0];
+      if (numeric) value = numeric.replace(/,/g, '');
+    } else if (field.type === 'date') {
+      const normalizedDate = normalizeSpokenDate(value);
+      if (!normalizedDate) return;
+      value = normalizedDate;
+    } else if (field.type === 'select') {
+      const matched = matchSelectOptionValue(field.options || [], value, field);
+      if (matched !== null) {
+        value = matched;
       } else {
-        value = value
-          .replace(/^[\s:=-]+|[\s,;.!?]+$/g, '')
-          .replace(/\s+\b(?:hai|he|h|karo|kar\s*do|kar\s*dena|rakh\s*do|daal\s*do)\b$/i, '')
-          .trim();
+        const selected = (field.options || []).find((option) => (
+          value.toLocaleLowerCase().includes(String(option.label).toLocaleLowerCase())
+          || value.toLocaleLowerCase().includes(String(option.value).toLocaleLowerCase())
+        ));
+        if (selected) value = selected.value;
+        else return;
       }
+    } else if (field.type === 'checkbox') {
+      const parsedCheckbox = parseCheckboxValue(value, false);
+      if (parsedCheckbox === null) return;
+      value = parsedCheckbox;
+    } else {
+      value = value
+        .replace(/^[\s:=-]+|[\s,;.!?]+$/g, '')
+        .replace(/^(?:kar\s*do|kardo|kar\s*dena|karo|rakh\s*do|rakho|set(?:\s+to)?|daal\s*do|likh\s*do|bhar\s*do|bana\s*do)\b[\s:=-]*/i, '')
+        .replace(/\s+\b(?:hai|he|h|karo|kar\s*do|kardo|kar\s*dena|rakh\s*do|daal\s*do)\b$/i, '')
+        .trim();
+      if (normalizeFieldText(field.name) === 'state' || normalizeFieldText(field.label) === 'state') {
+        value = normalizeSpokenIndianState(value);
+      }
+    }
 
-      if (value !== '') values[field.key] = value;
-      break;
+    if (value !== '') {
+      values[field.key] = value;
+      remainingText = remainingText.replace(match[0], ' ');
     }
   });
 
@@ -971,7 +1011,7 @@ export function mergeVoiceFormValues({
     ...(contactValues || {}),
   };
 
-  // Clean any raw sentence leakage in line-item descriptions returned by the model
+  // Clean any raw sentence leakage in line-item descriptions and state text fields
   fields.forEach((field) => {
     const group = normalizeFieldNameKey(field.group);
     const property = normalizeFieldNameKey(field.name);
@@ -979,8 +1019,26 @@ export function mergeVoiceFormValues({
       const cleaned = normalizeVoiceItemDescription(values[field.key]);
       if (cleaned) values[field.key] = cleaned;
       else delete values[field.key];
+    } else if (!group && (property === 'state' || normalizeFieldText(field.label) === 'state') && field.type !== 'select' && typeof values[field.key] === 'string') {
+      const cleanedState = normalizeSpokenIndianState(values[field.key]);
+      if (cleanedState) values[field.key] = cleanedState;
+      else delete values[field.key];
     }
   });
+
+  // Prevent model from duplicating an explicit legal_name into business name when business name wasn't explicitly spoken
+  const nameField = fields.find((field) => !field.group && normalizeFieldNameKey(field.name) === 'name');
+  const legalNameField = fields.find((field) => !field.group && normalizeFieldNameKey(field.name) === 'legal_name');
+  if (
+    nameField
+    && legalNameField
+    && Object.hasOwn(explicitValues, legalNameField.key)
+    && !Object.hasOwn(explicitValues, nameField.key)
+    && values[nameField.key]
+    && values[nameField.key] === values[legalNameField.key]
+  ) {
+    delete values[nameField.key];
+  }
 
   // Merge deterministic line-item extractions safely without clobbering cleaner LLM descriptions
   spokenLineItems.forEach((item, itemIndex) => {
