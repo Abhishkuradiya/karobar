@@ -115,7 +115,7 @@ export default function SalesPage() {
 
   const handleVoiceCommand = async (intent) => {
     if (intent.intent === 'search-current-page') {
-      const command = readVoiceSearchCommand(intent, ['payment_method']);
+      const command = readVoiceSearchCommand(intent, ['payment_method', 'from', 'to']);
       if (!command) {
         setError('I could not match that request to the sales register search fields.');
         return;
@@ -128,7 +128,8 @@ export default function SalesPage() {
         searchInput: command.search,
         search: command.search,
         payment_method: command.filters.payment_method || '',
-        ...(command.clear ? { from: '', to: '' } : {}),
+        from: command.filters.from || '',
+        to: command.filters.to || '',
       }));
       return;
     }

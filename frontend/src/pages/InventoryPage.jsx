@@ -9,8 +9,8 @@ import MessageBanner from '../components/MessageBanner';
 import VoiceFormAssistant from '../components/VoiceFormAssistant';
 import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
 import { matchesVoiceReference } from '../utils/voiceReferences';
-import { voiceSearchContexts } from '../utils/voiceSearchContexts';
-import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
+import { buildInventorySearchContext, voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand, resolveVoiceFilterOption } from '../utils/voiceSearchCommand';
 
 const gstRates = ['0', '0.25', '3', '5', '12', '18', '28', '40'];
 const emptyProduct = () => ({
@@ -126,16 +126,39 @@ export default function InventoryPage({ initialTab = 'products' }) {
 
   const handleVoiceCommand = (intent) => {
     if (intent.intent === 'search-current-page') {
-      const command = readVoiceSearchCommand(intent);
+      if (tab === 'expiring') {
+        const command = readVoiceSearchCommand(intent, ['days']);
+        if (!command) {
+          setError('I could not match that request to the expiring stock window filter.');
+          return;
+        }
+        setLoading(true);
+        setError('');
+        const nextDays = Number(command.filters.days);
+        setDays(command.clear ? 30 : ([30, 60, 90].includes(nextDays) ? nextDays : 30));
+        return;
+      }
+
+      const command = readVoiceSearchCommand(intent, ['category_id']);
       if (!command) {
-        setError('I could not match that request to product name, SKU, barcode, or HSN/SAC.');
+        setError('I could not match that request to product name, SKU, barcode, HSN/SAC, or category.');
+        return;
+      }
+      const resolvedCategory = command.filters.category_id
+        ? resolveVoiceFilterOption(command.filters.category_id, categories, (category) => ({
+            value: category.id,
+            labels: [category.name],
+          }))
+        : '';
+      if (command.filters.category_id && !resolvedCategory && !command.search) {
+        setError(`I could not find the category "${command.filters.category_id}".`);
         return;
       }
       setLoading(true);
       setError('');
       setPage(1);
       setSearch(command.search);
-      if (command.clear) setCategoryFilter('');
+      setCategoryFilter(command.clear ? '' : resolvedCategory);
       return;
     }
     if (intent.intent === 'view-inventory') { setTab('products'); return; }
@@ -158,10 +181,11 @@ export default function InventoryPage({ initialTab = 'products' }) {
         .catch((requestError) => setError(getErrorMessage(requestError, 'Could not find that product.')));
     }
   };
-  const voiceSearchContext = useMemo(
-    () => (tab === 'products' ? voiceSearchContexts.products : null),
-    [tab],
-  );
+  const voiceSearchContext = useMemo(() => {
+    if (tab === 'products') return buildInventorySearchContext(categories);
+    if (tab === 'expiring') return voiceSearchContexts.expiringStock;
+    return null;
+  }, [tab, categories]);
   useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);
 
   const saveProduct = async (event) => {

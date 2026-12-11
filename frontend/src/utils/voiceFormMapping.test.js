@@ -460,3 +460,32 @@ test('handles cash purchase with input tax credit, bank transfer, batch/expiry, 
   assert.equal(bankMerged.bank, '3');
   assert.equal(bankMerged.rcm, true);
 });
+
+test('extracts spoken date after notes clause and STT sel ki date hamari phrasing', () => {
+  const saleDateFields = [
+    {
+      key: 'payment',
+      name: 'payment_method',
+      label: 'Payment',
+      type: 'choice',
+      options: [
+        { value: 'cash', label: 'Cash' },
+        { value: 'upi', label: 'UPI' },
+        { value: 'credit', label: 'Credit (udhaar)' },
+      ],
+    },
+    { key: 'sale_date', name: 'sale_date', label: 'Date', type: 'date' },
+    { key: 'notes', name: 'notes', label: 'Notes', type: 'textarea' },
+  ];
+
+  const transcript = 'Mujhe ismein notes mein dalna hai ki yah Sel Hui Hai Udhar Mein Hui Hai and iski payment UPI Se Ki gai hai and Sel ki date hai Hamari 14 December 2026';
+  const explicit = extractExplicitVoiceValues(transcript, saleDateFields);
+  assert.equal(explicit.sale_date, '2026-12-14');
+  assert.equal(explicit.payment, 'upi');
+
+  const expiryFields = [
+    { key: 'opening_expiry_date', name: 'opening_expiry_date', label: 'Expiry date', type: 'date' },
+  ];
+  const expiryExplicit = extractExplicitVoiceValues('expiry date hai 14 December 2026', expiryFields);
+  assert.equal(expiryExplicit.opening_expiry_date, '2026-12-14');
+});

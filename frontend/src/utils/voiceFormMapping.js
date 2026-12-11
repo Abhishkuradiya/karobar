@@ -731,15 +731,26 @@ function extractBankAccountFromTranscript(transcript, fields) {
   return null;
 }
 
+function stripNotesForDateExtraction(transcript) {
+  const source = String(transcript || '');
+  const notePattern = /\b(?:notes?|remarks?|narration)\b\s*(?:(?:mein|me|m|pe|par)\s+(?:likh\s*(?:dena|do|de|dijiye)?|likho|daal\s*(?:dena|do)?|daalo|add\s*(?:karo|kar\s*do)?|rakh\s*(?:dena|do)?|rakho)?|(?:is|are|hai|=|:))?/i;
+  const noteMatch = notePattern.exec(source);
+  if (!noteMatch) return source;
+
+  const afterNotes = source.slice(noteMatch.index + noteMatch[0].length);
+  const nextFieldBoundary = /(?:[,;.]|\b(?:and|aur)\b)\s*(?:iski\s+|is\s+ki\s+|the\s+|our\s+|hamari\s+|hamara\s+|meri\s+|mera\s+|apni\s+|apna\s+)?(?:(?:sale|sel|cell|purchase|expense|supplier\s+bill|bill|opening\s+expiry|expiry|transaction|invoice)\s+(?:ki\s+|ka\s+|ke\s+)?date|date\s+(?:hai|he|h|is|set|rakh|kar)|payment|qty|quantity|rate|price)\b/i.exec(afterNotes);
+  if (!nextFieldBoundary) {
+    return `${source.slice(0, noteMatch.index)} `;
+  }
+  return `${source.slice(0, noteMatch.index)} ${afterNotes.slice(nextFieldBoundary.index)}`;
+}
+
 function extractDatesFromTranscript(transcript, fields, referenceDate = new Date()) {
   const dateFields = fields.filter((field) => field.type === 'date' && !field.group);
   if (!dateFields.length) return {};
 
-  // Strip notes clause so dates or day counts inside notes never override transaction dates
-  const textWithoutNotes = String(transcript || '').replace(
-    /\b(?:notes?|remarks?|narration)\b\s*(?:(?:mein|me|m|pe|par)\s+(?:likh\s*(?:dena|do|de|dijiye)?|likho|daal\s*(?:dena|do)?|daalo|add\s*(?:karo|kar\s*do)?|rakh\s*(?:dena|do)?|rakho)?|(?:is|are|hai|=|:))?[\s\S]*$/i,
-    ' ',
-  );
+  // Strip notes clause while preserving trailing explicit date/field clauses spoken after notes
+  const textWithoutNotes = stripNotesForDateExtraction(transcript);
   const results = {};
   const monthPattern = '(?:jan(?:uary|wari)?|feb(?:ruary)?|farvari|mar(?:ch)?|apr(?:il)?|may|mai|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)';
   const datePhrasePattern = `(?:today|aaj|yesterday|beeta\\s+hua\\s+kal|tomorrow|aane\\s+wala\\s+kal|day\\s+before\\s+yesterday|day\\s+after\\s+tomorrow|kal|parso|\\d+\\s*(?:din|days?)\\s*(?:pehle|pahle|ago|back|baad|later|after)|\\d{4}[/.\\s-]\\d{1,2}[/.\\s-]\\d{1,2}|\\d{1,2}[/.\\s-]\\d{1,2}[/.\\s-]\\d{4}|\\d{1,2}[/-]\\d{1,2}|\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:tarikh|tareekh|taarikh|tarik))?\\s+(?:of\\s+)?${monthPattern}(?:[\\s,]+\\d{4})?|${monthPattern}\\s+(?:ki\\s+)?\\d{1,2}(?:st|nd|rd|th)?(?:\\s*(?:tarikh|tareekh|taarikh|tarik))?(?:[\\s,]+\\d{4})?|\\d{1,2}(?:st|nd|rd|th)?\\s*(?:tarikh|tareekh|taarikh|tarik))`;
@@ -754,13 +765,17 @@ function extractDatesFromTranscript(transcript, fields, referenceDate = new Date
   let remainingText = textWithoutNotes;
   orderedDateFields.forEach((field) => {
     const fieldName = normalizeFieldText(field.name);
-    const isBillDate = /\bbill\b/.test(`${fieldName} ${normalizeFieldText(field.label)}`);
+    const combinedLabel = `${fieldName} ${normalizeFieldText(field.label)}`;
+    const isBillDate = /\bbill\b/.test(combinedLabel);
+    const isExpiryDate = /\bexpiry\b/.test(combinedLabel);
     const labelGroup = isBillDate
       ? '(?:supplier\\s+bill\\s+(?:ki\\s+)?date|bill\\s+(?:ki\\s+)?date)'
-      : '(?:sale\\s+(?:ki\\s+)?date|purchase\\s+(?:ki\\s+)?date|expense\\s+(?:ki\\s+)?date|date|tarikh|tareekh|taarikh)';
+      : isExpiryDate
+        ? '(?:opening\\s+expiry\\s+(?:ki\\s+)?date|expiry\\s+(?:ki\\s+)?date|expiry)'
+        : '(?:sale\\s+(?:ki\\s+)?date|sel\\s+(?:ki\\s+)?date|cell\\s+(?:ki\\s+)?date|purchase\\s+(?:ki\\s+)?date|expense\\s+(?:ki\\s+)?date|date|tarikh|tareekh|taarikh)';
 
     const afterLabel = new RegExp(
-      `\\b${labelGroup}\\b\\s*(?:(?:is|are|equals?|hai|he|h|ko|ka|ki|ke|to|set\\s+to|change\\s+(?:karke|to)|rakh\\s*(?:do|dena)?|kar\\s*(?:do|dena)?|[:=])\\s+)*(${datePhrasePattern})`,
+      `\\b${labelGroup}\\b\\s*(?:(?:is|are|equals?|hai|he|h|ko|ka|ki|ke|to|my|our|the|this|that|hamari|hamara|meri|mera|apni|apna|set\\s+to|change\\s+(?:karke|to)|rakh\\s*(?:do|dena)?|kar\\s*(?:do|dena)?|[:=])\\s+)*(${datePhrasePattern})`,
       'i',
     );
     const beforeLabel = new RegExp(
@@ -770,7 +785,7 @@ function extractDatesFromTranscript(transcript, fields, referenceDate = new Date
 
     const match = remainingText.match(afterLabel) || remainingText.match(beforeLabel);
     if (match?.[1]) {
-      const normalized = normalizeSpokenDate(match[1], referenceDate, { preferPastForKal: true });
+      const normalized = normalizeSpokenDate(match[1], referenceDate, { preferPastForKal: !isExpiryDate });
       if (normalized) {
         results[field.key] = normalized;
         remainingText = remainingText.replace(match[0], ' ');

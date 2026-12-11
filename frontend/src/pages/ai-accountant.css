@@ -179,12 +179,14 @@
 }
 
 .ai-conversation-card {
+    min-width: 0;
     min-height: 430px;
     padding: 25px;
     border: 1px solid #e5e3f2;
     border-radius: 28px;
     background: linear-gradient(135deg, #fff 20%, #f4f2ff);
     box-shadow: 0 14px 36px rgba(47, 42, 130, .06);
+    overflow: hidden;
 }
 
 .ai-welcome h2 {
@@ -288,14 +290,19 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+    min-width: 0;
 }
 
 .ai-message {
     max-width: 82%;
+    min-width: 0;
     padding: 14px 18px;
     border-radius: 18px;
     line-height: 1.5;
     white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+    box-sizing: border-box;
 }
 
 .ai-message.user {
@@ -316,6 +323,8 @@
     display: flex;
     flex-direction: column;
     gap: 7px;
+    min-width: 0;
+    max-width: 100%;
 }
 
 .ai-message-wrap.user {
@@ -421,6 +430,48 @@
     cursor: pointer;
 }
 
+.ai-attachment-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    max-width: 210px;
+    padding: 5px 10px;
+    border: 1px solid #d9d5e8;
+    border-radius: 999px;
+    background: #f4f2ff;
+    color: #463cc9;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.ai-attachment-chip span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ai-attachment-chip button {
+    border: 0;
+    padding: 0;
+    background: transparent;
+    color: inherit;
+    font-size: 16px;
+    line-height: 1;
+    cursor: pointer;
+}
+
+.ai-skip-party {
+    margin-top: 10px;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #5145e5;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: underline;
+}
+
 .ai-input-bar input:not([type=file]) {
     flex: 1;
     min-width: 0;
@@ -434,14 +485,24 @@
     height: 44px;
     border: 0;
     border-radius: 50%;
-    background: #aaa4f4;
+    background: #5046e5;
     color: #fff;
     font-size: 22px;
     cursor: pointer;
+    transition: background-color .15s, opacity .15s, transform .15s;
+}
+
+.ai-send:hover:not(:disabled) {
+    background: #4338ca;
+}
+
+.ai-send:active:not(:disabled) {
+    transform: scale(.92);
 }
 
 .ai-send:disabled {
-    opacity: .45;
+    background: #aaa4f4;
+    opacity: .6;
     cursor: not-allowed;
 }
 

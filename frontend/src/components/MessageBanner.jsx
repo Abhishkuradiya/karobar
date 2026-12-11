@@ -5,7 +5,7 @@ export default function MessageBanner({ message, type = 'success', onDismiss, du
 
   useEffect(() => {
     setVisible(Boolean(message));
-    if (!message) return undefined;
+    if (!message || duration <= 0) return undefined;
     const timer = window.setTimeout(() => setVisible(false), duration);
     return () => window.clearTimeout(timer);
   }, [message, duration]);

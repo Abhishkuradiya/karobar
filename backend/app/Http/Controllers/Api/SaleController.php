@@ -214,7 +214,7 @@ class SaleController extends Controller
                     ->where('business_id', $request->user()->activeBusiness->id)
                     ->whereNull('deleted_at')),
             ],
-            'sale_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'sale_date' => ['required', 'date_format:Y-m-d'],
             'payment_method' => ['required', Rule::in(self::PAYMENT_METHODS)],
             'bank_account_id' => [
                 'required_if:payment_method,bank',

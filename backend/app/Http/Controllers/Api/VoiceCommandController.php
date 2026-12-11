@@ -4,9 +4,11 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\AiAccountantSetting;
+use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\Rule;
 
 class VoiceCommandController extends Controller
 {
@@ -22,8 +24,9 @@ class VoiceCommandController extends Controller
             'page_context.filters' => ['sometimes', 'array', 'max:10'],
             'page_context.filters.*.field' => ['required', 'regex:/^[a-z][a-z0-9_]{0,49}$/'],
             'page_context.filters.*.label' => ['required', 'string', 'max:60'],
-            'page_context.filters.*.options' => ['sometimes', 'array', 'max:20'],
-            'page_context.filters.*.options.*' => ['string', 'max:40'],
+            'page_context.filters.*.type' => ['sometimes', 'string', Rule::in(['select', 'date', 'text'])],
+            'page_context.filters.*.options' => ['sometimes', 'array', 'max:100'],
+            'page_context.filters.*.options.*' => ['string', 'max:80'],
         ]);
         $pageContext = $data['page_context'] ?? null;
 
@@ -59,12 +62,13 @@ PROMPT;
         $system .= ' Understand everyday Indian speech, incomplete grammar, speech-to-text mistakes, and mixed Hindi-English. Examples include: new sale page open karo, mujhe nayi sale bharni hai, sale ka form khol do, aaj ka purchase banana hai, kharcha add karna hai, customer jodna hai, supplier form kholo, product dalna hai, category bana do, credit note banao, journal entry kholo, add a chart account, dashboard kholo, scan bill open karo, GST page dikhao, reorder list dikhao, opening balances kholo, import data page kholo, invoice 27 dekhna hai, invoice 27 ko edit karna hai, purchase 12 badal do, mujhe woh invoice dikhao, and sales ka page kholo. Words like kholo, khol do, open karo, banana hai, bharni hai, jodna hai, dalna hai, badalna hai, sudharna hai, dekhna hai, and dikhao are action clues. If the user asks for a form to enter/add/create something, choose new-*. If the user asks to change/correct/update an existing record, choose edit-*. If the user asks to see/list/open existing records, choose view-*. Treat casual requests as intent, not exact commands. Extract references such as INV0027, PUR0001, EXP0001, SKU123, or a spoken person/product name. For an unambiguous request, never return unknown.';
         if ($pageContext) {
             $system .= "\nActive table context: ".json_encode([
+                'today' => now()->toDateString(),
                 'page' => $pageContext['page'],
                 'label' => $pageContext['label'],
                 'searchable_fields' => $pageContext['searchable_fields'] ?? [],
                 'filters' => $pageContext['filters'] ?? [],
             ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-            $system .= "\nFor example, on the Sales register, “find invoice INV0027” uses search=\"INV0027\"; “find sales where payment mode is cash” uses filters=[{\"field\":\"payment_method\",\"value\":\"cash\"}]. Extract only the criteria, not the command words. Do not query or expose any business records.";
+            $system .= "\nWhen the user asks to find, show, search, or filter records on this active page (including phrases like \"show UPI sales\", \"Customer2 ki sales dikhao\", \"unpaid invoices\", \"from 1 Dec to 10 Dec\", \"today's expenses\", \"Groceries category\", \"last 60 days\", \"Cash account\"), ALWAYS use intent=\"search-current-page\". For date filters (from, to), convert spoken or relative dates (today, yesterday, this month, last month, last 7 days, 5 Dec) into YYYY-MM-DD using the provided today date. For example, on the Sales register, “find invoice INV0027” uses search=\"INV0027\"; “show sales paid by cash” uses filters=[{\"field\":\"payment_method\",\"value\":\"cash\"}]; “show UPI sales from 1 Dec” uses filters=[{\"field\":\"payment_method\",\"value\":\"upi\"},{\"field\":\"from\",\"value\":\"2026-12-01\"}]. Extract only the criteria, not the command words. Do not query or expose any business records.";
         }
 
         $payload = [
@@ -128,23 +132,24 @@ PROMPT;
                     if (! $definition) {
                         continue;
                     }
-                    $value = trim((string) $filter['value']);
-                    if ($value === '') {
+                    $normalizedValue = $this->normalizeFilterValue((string) $filter['value'], $definition);
+                    if ($normalizedValue === null) {
                         continue;
                     }
-                    $options = $definition['options'] ?? [];
-                    if ($options !== []) {
-                        $option = collect($options)->first(fn ($candidate) => mb_strtolower($candidate) === mb_strtolower($value));
-                        if ($option === null) {
-                            continue;
-                        }
-                        $value = $option;
-                    }
-                    $filters[$filter['field']] = $value;
+                    $filters[$filter['field']] = $normalizedValue;
                 }
             }
             if (! $pageContext || (! $clear && $search === '' && $filters === [])) {
                 $intent = 'unknown';
+            }
+        }
+        if ($pageContext && in_array($intent, ['unknown', 'view-'.$pageContext['page']], true)) {
+            $fallbackSearch = $this->extractCurrentPageSearchFallback($data['transcript'], $pageContext);
+            if ($fallbackSearch) {
+                $intent = 'search-current-page';
+                $clear = $fallbackSearch['clear'];
+                $search = $fallbackSearch['search'];
+                $filters = $fallbackSearch['filters'];
             }
         }
         $reference = isset($parsed['reference']) && is_scalar($parsed['reference']) ? trim((string) $parsed['reference']) : null;
@@ -213,7 +218,13 @@ PROMPT;
         $text = preg_replace('/[!?.,]+/u', ' ', $text) ?? $text;
         $text = preg_replace('/\s+/u', ' ', $text) ?? $text;
 
-        if ($pageContext && preg_match('/\b(?:clear|reset|remove)\s+(?:(?:the|all)\s+)?(?:search|filters?)\b|(?:साफ|हटाओ)\s+(?:करो|कर|दो)?/u', $text)) {
+        if ($pageContext && (
+            preg_match('/\b(?:clear|reset|remove)\s+(?:(?:the|all)\s+)?(?:search|filters?)\b/u', $text)
+            || preg_match('/\b(?:clear|reset)\s+all\b/u', $text)
+            || preg_match('/\b(?:search|filter)\s+(?:clear|reset|hata(?:o|na)?|saaf)\b/u', $text)
+            || preg_match('/\b(?:show|dikhao)\s+all\b/u', $text)
+            || preg_match('/(?:साफ|हटाओ)\s*(?:करो|कर|दो)?/u', $text)
+        )) {
             return [
                 'intent' => 'search-current-page',
                 'reference' => null,
@@ -224,7 +235,9 @@ PROMPT;
             ];
         }
         if (preg_match('/\b(?:delete|remove|erase|void)\b|(?:डिलीट|मिटा|हटा)/iu', $text)) {
-            return ['intent' => 'unsupported-destructive-action', 'reference' => null, 'text' => trim($transcript)];
+            if (! $pageContext || ! preg_match('/\b(?:void|voided)\s+invoices?\b/u', $text)) {
+                return ['intent' => 'unsupported-destructive-action', 'reference' => null, 'text' => trim($transcript)];
+            }
         }
         if (preg_match('/\b(?:log\s*out|logout|sign\s*out|signout|log\s*off|sign\s+me\s+out|log\s+me\s+out)\b|(?:लॉग\s*आउट|साइन\s*आउट)/u', $text)) {
             return ['intent' => 'logout', 'reference' => null, 'text' => trim($transcript)];
@@ -302,6 +315,12 @@ PROMPT;
             : ($viewRequest && $viewEntity ? 'view-'.$viewEntity : null);
         if (! $intent) return null;
 
+        // Do not hijack active-page search/filter phrases ("show UPI sales", "show customer Rahul",
+        // "show unpaid invoices", "show cash expenses") as generic view-<current-page> navigation.
+        if ($pageContext && $intent === 'view-'.$pageContext['page'] && $this->looksLikeCurrentPageSearch($text, $pageContext)) {
+            return null;
+        }
+
         $reference = null;
         if ($entity === 'invoices' && $intent === 'view-invoices') {
             if (preg_match('/\b(?:invoice|inv|bill)\s*(?:number|no\.?|#)?\s*([0-9]{1,8})\b/i', $transcript, $match)) {
@@ -314,6 +333,205 @@ PROMPT;
         }
 
         return ['intent' => $intent, 'reference' => $reference, 'text' => trim($transcript)];
+    }
+
+    private function normalizeFilterValue(string $rawValue, array $definition): ?string
+    {
+        $value = trim($rawValue);
+        if ($value === '') {
+            return null;
+        }
+        $field = $definition['field'] ?? '';
+        $type = $definition['type'] ?? (in_array($field, ['from', 'to'], true) ? 'date' : 'select');
+        if ($type === 'date' || in_array($field, ['from', 'to'], true)) {
+            return $this->normalizeFilterDate($value);
+        }
+
+        $options = $definition['options'] ?? [];
+        if ($options === []) {
+            return $value;
+        }
+
+        $lower = mb_strtolower($value, 'UTF-8');
+        $synonyms = [
+            'asset' => 'assets',
+            'liability' => 'liabilities',
+            'expense' => 'expenses',
+            'voided' => 'void',
+            'cancelled' => 'void',
+            'canceled' => 'void',
+            'not paid' => 'unpaid',
+            'not paid yet' => 'unpaid',
+            'pending' => 'unpaid',
+            'due' => 'unpaid',
+            'baaki' => 'unpaid',
+            'baki' => 'unpaid',
+            'udhaar' => 'credit',
+            'udhar' => 'credit',
+            'bank transfer' => 'bank',
+            'neft' => 'bank',
+            'rtgs' => 'bank',
+            'imps' => 'bank',
+            'gpay' => 'upi',
+            'google pay' => 'upi',
+            'phonepe' => 'upi',
+            'phone pe' => 'upi',
+            'paytm' => 'upi',
+        ];
+        $mapped = $synonyms[$lower] ?? $lower;
+
+        foreach ($options as $candidate) {
+            if (mb_strtolower($candidate, 'UTF-8') === $mapped || mb_strtolower($candidate, 'UTF-8') === $lower) {
+                return $candidate;
+            }
+        }
+
+        // Support unique partial match for dynamic options (categories or chart-of-account labels)
+        if (mb_strlen($lower, 'UTF-8') >= 2) {
+            $matches = array_values(array_filter(
+                $options,
+                fn (string $candidate): bool => str_contains(mb_strtolower($candidate, 'UTF-8'), $lower)
+            ));
+            if (count($matches) === 1) {
+                return $matches[0];
+            }
+        }
+
+        return null;
+    }
+
+    private function normalizeFilterDate(string $raw): ?string
+    {
+        $lower = mb_strtolower(trim($raw), 'UTF-8');
+        if ($lower === '') return null;
+        if (in_array($lower, ['today', 'aaj'], true)) return now()->toDateString();
+        if (in_array($lower, ['yesterday', 'kal', 'beeta hua kal'], true)) return now()->subDay()->toDateString();
+        if (preg_match('/^\d{4}-\d{2}-\d{2}$/', $lower)) {
+            return $lower;
+        }
+        try {
+            return Carbon::parse($raw)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    private function looksLikeCurrentPageSearch(string $text, array $pageContext): bool
+    {
+        if (preg_match('/\b(?:search|find|filter|where|with|from|to|between|since|today|aaj|yesterday|kal|this\s+month|last\s+month|days?|paid|unpaid|void|voided|active|cash|upi|card|bank|credit|udha+r|category|account|assets?|liabilit(?:y|ies)|equity|income|expenses?|dhundo|khojo|wale|wali|ka|ki|ke|for|by|of|named)\b/u', $text)) {
+            return true;
+        }
+        foreach (($pageContext['filters'] ?? []) as $filter) {
+            foreach (($filter['options'] ?? []) as $option) {
+                $opt = mb_strtolower(trim((string) $option), 'UTF-8');
+                if ($opt !== '' && preg_match('/(?:^|\s)'.preg_quote($opt, '/').'(?=\s|$)/u', $text)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private function extractCurrentPageSearchFallback(string $transcript, array $pageContext): ?array
+    {
+        $text = mb_strtolower(trim($transcript), 'UTF-8');
+        $allowedFilters = collect($pageContext['filters'] ?? [])->keyBy('field');
+        $filters = [];
+
+        // Match optioned filters from explicit keywords/synonyms
+        foreach ($allowedFilters as $field => $definition) {
+            $options = $definition['options'] ?? [];
+            if ($options === []) continue;
+
+            if ($field === 'payment_method') {
+                $map = [
+                    'upi' => '/\b(?:upi|gpay|google\s*pay|phone\s*pe|phonepe|paytm)\b/i',
+                    'credit' => '/\b(?:credit|udha+r)\b/i',
+                    'unpaid' => '/\b(?:unpaid|not\s+paid(?:\s+yet)?|pending|baaki|baki)\b/i',
+                    'card' => '/\b(?:card|debit\s*card|credit\s*card)\b/i',
+                    'bank' => '/\b(?:bank(?:\s+transfer)?|neft|rtgs|imps)\b/i',
+                    'cash' => '/\b(?:cash|nakad)\b/i',
+                ];
+                foreach ($map as $val => $pattern) {
+                    if (in_array($val, $options, true) && preg_match($pattern, $transcript)) {
+                        $filters[$field] = $val;
+                        break;
+                    }
+                }
+            } elseif ($field === 'status') {
+                $map = [
+                    'void' => '/\b(?:void|voided|cancelled|canceled)\b/i',
+                    'unpaid' => '/\b(?:unpaid|due|pending|baaki|baki)\b/i',
+                    'paid' => '/\b(?:paid)\b/i',
+                    'active' => '/\b(?:active)\b/i',
+                ];
+                foreach ($map as $val => $pattern) {
+                    if (in_array($val, $options, true) && preg_match($pattern, $transcript)) {
+                        $filters[$field] = $val;
+                        break;
+                    }
+                }
+            } elseif ($field === 'days') {
+                if (preg_match('/\b(30|60|90)\s*days?\b/i', $transcript, $m) && in_array($m[1], $options, true)) {
+                    $filters[$field] = $m[1];
+                }
+            } else {
+                foreach ($options as $option) {
+                    $optLower = mb_strtolower($option, 'UTF-8');
+                    $candidates = [$optLower];
+                    if (str_contains($optLower, '·')) {
+                        foreach (explode('·', $optLower) as $part) {
+                            $trimmed = trim($part);
+                            if (mb_strlen($trimmed, 'UTF-8') >= 2) $candidates[] = $trimmed;
+                        }
+                    }
+                    foreach ($candidates as $candidate) {
+                        if (preg_match('/(?:^|\s)'.preg_quote($candidate, '/').'(?=\s|$|[.,!?])/u', $text)) {
+                            $filters[$field] = $option;
+                            break 2;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Match date filters (from/to)
+        if ($allowedFilters->has('from') || $allowedFilters->has('to')) {
+            if (preg_match('/\b(?:today|aaj)\b/i', $transcript)) {
+                $today = now()->toDateString();
+                if ($allowedFilters->has('from')) $filters['from'] = $today;
+                if ($allowedFilters->has('to')) $filters['to'] = $today;
+            } elseif (preg_match('/\b(?:yesterday|beeta\s+hua\s+kal|kal)\b/i', $transcript)) {
+                $yesterday = now()->subDay()->toDateString();
+                if ($allowedFilters->has('from')) $filters['from'] = $yesterday;
+                if ($allowedFilters->has('to')) $filters['to'] = $yesterday;
+            } elseif (preg_match('/\bthis\s+month\b/i', $transcript)) {
+                if ($allowedFilters->has('from')) $filters['from'] = now()->startOfMonth()->toDateString();
+                if ($allowedFilters->has('to')) $filters['to'] = now()->endOfMonth()->toDateString();
+            } elseif (preg_match('/\blast\s+month\b/i', $transcript)) {
+                $prev = now()->subMonthNoOverflow();
+                if ($allowedFilters->has('from')) $filters['from'] = $prev->copy()->startOfMonth()->toDateString();
+                if ($allowedFilters->has('to')) $filters['to'] = $prev->copy()->endOfMonth()->toDateString();
+            } elseif (preg_match('/\blast\s+(\d+)\s*days?\b/i', $transcript, $m)) {
+                if ($allowedFilters->has('from')) $filters['from'] = now()->subDays(max(1, (int) $m[1]))->toDateString();
+                if ($allowedFilters->has('to')) $filters['to'] = now()->toDateString();
+            }
+        }
+
+        $search = '';
+        if (preg_match('/\b(?:INV|PUR|EXP|SKU)[\s-]*[A-Z0-9]+\b/i', $transcript, $refMatch)) {
+            $search = strtoupper((string) preg_replace('/[\s-]+/', '', $refMatch[0]));
+        }
+
+        if ($search === '' && $filters === []) {
+            return null;
+        }
+
+        return [
+            'clear' => false,
+            'search' => $search,
+            'filters' => $filters,
+        ];
     }
 
     private function parseJson(string $text): array

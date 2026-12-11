@@ -120,7 +120,7 @@ export default function PurchasesPage() {
 
   const handleVoiceCommand = async (intent) => {
     if (intent.intent === 'search-current-page') {
-      const command = readVoiceSearchCommand(intent, ['payment_method']);
+      const command = readVoiceSearchCommand(intent, ['payment_method', 'from', 'to']);
       if (!command) {
         setError('I could not match that request to the purchases register search fields.');
         return;
@@ -133,7 +133,10 @@ export default function PurchasesPage() {
         searchInput: command.search,
         search: command.search,
         payment_method: command.filters.payment_method || '',
-        ...(command.clear ? { fromInput: '', toInput: '', from: '', to: '' } : {}),
+        fromInput: command.filters.from || '',
+        toInput: command.filters.to || '',
+        from: command.filters.from || '',
+        to: command.filters.to || '',
       }));
       return;
     }

@@ -242,7 +242,10 @@ export default function InvoicesPage() {
 
   const handleVoiceCommand = async (intent) => {
     if (intent.intent === 'search-current-page') {
-      const command = readVoiceSearchCommand(intent, ['payment_method', 'status']);
+      const allowedFilters = tab === 'invoices'
+        ? ['payment_method', 'status', 'from', 'to']
+        : ['from', 'to'];
+      const command = readVoiceSearchCommand(intent, allowedFilters);
       if (!command) {
         setError('I could not match that request to the invoice register search fields.');
         return;
@@ -250,13 +253,17 @@ export default function InvoicesPage() {
       setLoading(true);
       setError('');
       setPage(1);
-      setTab('invoices');
       setFilters((current) => ({
         ...current,
         search: command.search,
-        payment_method: command.filters.payment_method || '',
-        status: command.filters.status || 'all',
-        ...(command.clear ? { from: '', to: '' } : {}),
+        ...(tab === 'invoices'
+          ? {
+              payment_method: command.filters.payment_method || '',
+              status: command.filters.status || 'all',
+            }
+          : {}),
+        from: command.filters.from || '',
+        to: command.filters.to || '',
       }));
       return;
     }
@@ -309,7 +316,7 @@ export default function InvoicesPage() {
     }
   };
   const voiceSearchContext = useMemo(
-    () => (tab === 'invoices' ? voiceSearchContexts.invoices : null),
+    () => (tab === 'invoices' ? voiceSearchContexts.invoices : voiceSearchContexts.returnNotes),
     [tab],
   );
   useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);

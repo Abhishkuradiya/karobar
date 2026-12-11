@@ -1,8 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import api from '../api/axios';
 import { formatDate, formatMoney, getErrorMessage } from '../utils/format';
 import MessageBanner from '../components/MessageBanner';
+import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
+import { buildReportSearchContext } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand, resolveVoiceFilterOption } from '../utils/voiceSearchCommand';
 import './reports.css';
 
 const localDate = (date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
@@ -121,6 +124,46 @@ function ReportDetail({ reportId }) {
     setData(null);
     setter(event.target.value);
   };
+
+  const handleVoiceCommand = (intent) => {
+    if (intent.intent !== 'search-current-page') return;
+    const allowed = reportId === 'account-ledgers' ? ['from', 'to', 'account_code'] : ['from', 'to'];
+    const command = readVoiceSearchCommand(intent, allowed);
+    if (!command) {
+      setError('I could not match that request to the report date or account filters.');
+      return;
+    }
+    const accountOptions = data?.account_options || [];
+    const resolvedAccount = reportId === 'account-ledgers' && command.filters.account_code
+      ? resolveVoiceFilterOption(command.filters.account_code, accountOptions, (account) => ({
+          value: account.code,
+          labels: [account.code, account.name, `${account.code} · ${account.name}`],
+        }))
+      : '';
+    if (command.filters.account_code && !resolvedAccount && !command.filters.from && !command.filters.to) {
+      setError(`I could not find the account "${command.filters.account_code}".`);
+      return;
+    }
+    setLoading(true);
+    setError('');
+    setData(null);
+    if (command.clear) {
+      setFrom(isForecast ? today() : yearStart());
+      setTo(isForecast ? forecastEnd() : today());
+      setAccountCode('');
+      return;
+    }
+    if (command.filters.from) setFrom(command.filters.from);
+    if (command.filters.to) setTo(command.filters.to);
+    if (reportId === 'account-ledgers') {
+      setAccountCode(resolvedAccount);
+    }
+  };
+  const voiceSearchContext = useMemo(
+    () => buildReportSearchContext(reportId, data?.account_options || []),
+    [reportId, data?.account_options],
+  );
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);
 
   const downloadCsv = () => {
     if (!data) return;

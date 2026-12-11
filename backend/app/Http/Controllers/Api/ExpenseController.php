@@ -256,7 +256,7 @@ class ExpenseController extends Controller
                     ->where('is_active', true)
                     ->whereNull('deleted_at')),
             ],
-            'expense_date' => ['required', 'date_format:Y-m-d', 'before_or_equal:today'],
+            'expense_date' => ['required', 'date_format:Y-m-d'],
             'supplier_id' => [
                 'nullable',
                 'integer',

@@ -8,8 +8,8 @@ import PaginationControls from '../components/PaginationControls';
 import { useFeedback } from '../context/FeedbackContext';
 import MessageBanner from '../components/MessageBanner';
 import { useVoiceCommandHandler } from '../context/VoiceCommandContext';
-import { voiceSearchContexts } from '../utils/voiceSearchContexts';
-import { readVoiceSearchCommand } from '../utils/voiceSearchCommand';
+import { buildJournalSearchContext, voiceSearchContexts } from '../utils/voiceSearchContexts';
+import { readVoiceSearchCommand, resolveVoiceFilterOption } from '../utils/voiceSearchCommand';
 
 const currentMonth = () => {
   const date = new Date();
@@ -255,13 +255,16 @@ export function ActivityPage() {
   };
   const handleVoiceCommand = (intent) => {
     if (intent.intent !== 'search-current-page') return;
-    const command = readVoiceSearchCommand(intent);
+    const command = readVoiceSearchCommand(intent, ['from', 'to']);
     if (!command) {
-      setError('I could not match that request to the activity search fields.');
+      setError('I could not match that request to the activity search or date filters.');
       return;
     }
     updateSearch(command.search);
-    if (command.clear) setFilters({ from: '', to: '' });
+    setFilters({
+      from: command.filters.from || '',
+      to: command.filters.to || '',
+    });
   };
   useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.activity);
 
@@ -390,15 +393,34 @@ export function JournalPage() {
 
   const handleVoiceCommand = (intent) => {
     if (intent.intent !== 'search-current-page') return;
-    const command = readVoiceSearchCommand(intent);
+    const command = readVoiceSearchCommand(intent, ['from', 'to', 'account_code']);
     if (!command) {
-      setError('I could not match that request to the journal search fields.');
+      setError('I could not match that request to the journal search or filters.');
+      return;
+    }
+    const resolvedAccount = command.filters.account_code
+      ? resolveVoiceFilterOption(command.filters.account_code, accounts, (account) => ({
+          value: account.account_code,
+          labels: [
+            account.display_code,
+            account.name,
+            `${account.display_code || account.account_code} · ${account.name}`,
+          ],
+        }))
+      : '';
+    if (command.filters.account_code && !resolvedAccount && !command.search && !command.filters.from && !command.filters.to) {
+      setError(`I could not find the account "${command.filters.account_code}".`);
       return;
     }
     updateSearch(command.search);
-    if (command.clear) setFilters({ from: '', to: '', account_code: '' });
+    setFilters({
+      from: command.filters.from || '',
+      to: command.filters.to || '',
+      account_code: command.clear ? '' : resolvedAccount,
+    });
   };
-  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContexts.journal);
+  const voiceSearchContext = useMemo(() => buildJournalSearchContext(accounts), [accounts]);
+  useVoiceCommandHandler(handleVoiceCommand, voiceSearchContext);
 
   const debitTotal = useMemo(() => lines.reduce((total, line) => total + (Number(line.debit) || 0), 0), [lines]);
   const creditTotal = useMemo(() => lines.reduce((total, line) => total + (Number(line.credit) || 0), 0), [lines]);

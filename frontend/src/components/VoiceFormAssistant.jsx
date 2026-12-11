@@ -18,8 +18,33 @@ const voiceRecordRoutes = {
   'view-invoice': '/invoices',
 };
 
-function isDestructiveVoiceCommand(transcript) {
+function isDestructiveVoiceCommand(transcript, commandContext = null) {
+  if (commandContext && /\b(?:filter|search)\b/iu.test(transcript)) {
+    return false;
+  }
+  if (
+    commandContext?.page === 'invoices'
+    && /\b(?:show|list|filter|only|status|view|dikhao|dekh)\b.*\bvoid(?:ed)?\b|\bvoid(?:ed)?\b.*\b(?:invoice|invoices|bill)\b/iu.test(transcript)
+  ) {
+    return false;
+  }
   return /\b(?:delete|erase|void)\b|\bremove\b(?=.*\b(?:sale|purchase|invoice|customer|supplier|expense|product|record|entry|transaction|business|account|note)\b)|(?:डिलीट|मिटा|हटा)/iu.test(transcript);
+}
+
+function formatVoiceSearchStatus(intent) {
+  if (intent.clear) return 'Cleared the open page search and filters.';
+  const parts = [];
+  if (typeof intent.search === 'string' && intent.search.trim()) {
+    parts.push(`"${intent.search.trim()}"`);
+  }
+  if (Array.isArray(intent.filters)) {
+    intent.filters.forEach((filter) => {
+      if (filter?.field && filter?.value !== undefined && filter?.value !== null && String(filter.value).trim()) {
+        parts.push(`${String(filter.field).replaceAll('_', ' ')}: ${String(filter.value).trim()}`);
+      }
+    });
+  }
+  return parts.length ? `Filtered by ${parts.join(', ')}.` : 'Updated the open page filters.';
 }
 
 function writeValue(element, value) {
@@ -489,19 +514,20 @@ export function VoiceCommandButton({ onCommand, getCommandContext, label = 'Open
   const resolveTranscript = async (transcript) => {
     const text = transcript.trim();
     if (!text) { if (mountedRef.current) setStatus('No speech detected. Please try again.'); return; }
-    if (isDestructiveVoiceCommand(text)) {
+    const commandContext = getCommandContext?.();
+    if (isDestructiveVoiceCommand(text, commandContext)) {
       if (mountedRef.current) setStatus('Voice deletion and removal commands are disabled. Please make changes manually.');
       return;
     }
     if (mountedRef.current) { setProcessing(true); setStatus('Understanding your request...'); }
     try {
-      const intent = await resolveVoiceCommand(text, getCommandContext?.());
+      const intent = await resolveVoiceCommand(text, commandContext);
       if (intent.intent === 'unsupported-destructive-action') {
         if (mountedRef.current) setStatus('Voice deletion and removal commands are disabled. Please make changes manually.');
         return;
       }
       if (!intent.intent || intent.intent === 'unknown') {
-        if (mountedRef.current) setStatus(getCommandContext?.()
+        if (mountedRef.current) setStatus(commandContext
           ? 'I could not match a page command or search for the open page.'
           : 'I could not identify a page or form. Please try again.');
         return;
@@ -517,7 +543,7 @@ export function VoiceCommandButton({ onCommand, getCommandContext, label = 'Open
         const handled = onCommand(intent);
         if (handled === false) setStatus('This voice command is not available on the current page.');
         else setStatus(intent.intent === 'search-current-page'
-          ? intent.clear ? 'Cleared the open page search and filters.' : 'Searching this page…'
+          ? formatVoiceSearchStatus(intent)
           : '');
       } else if (mountedRef.current) setStatus('This voice command is not available here.');
     } catch (error) {
